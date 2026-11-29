@@ -130,23 +130,18 @@ assert(fallback_directives[1] == 'selection_foreground ' .. default.glass.select
   'kitty selection foreground fallback must equal default glass.selection_fg')
 assert(fallback_directives[2] == 'selection_background ' .. default.glass.selection,
   'kitty selection fallback must equal default glass.selection')
-local os_include = assert(conf:find('include os-local.conf', 1, true),
-  'os-local include missing')
-local fallback_include = '\ninclude noctalia-selection-fallback.conf\n'
-local fallback_position = assert(conf:find(fallback_include, 1, true),
-  'kitty selection fallback include missing')
-local glass_include_line =
-  '\ninclude ${HOME}/.cache/noctalia/nvim-glass/current/kitty-glass.conf\n'
-local glass_include = assert(conf:find(glass_include_line, 1, true),
-  'generated glass include missing')
 assert(not conf:find('\nselection_foreground ', 1, true) and
   not conf:find('\nselection_background ', 1, true),
   'kitty.conf must delegate the selection fallback pair')
-assert(os_include < fallback_position and fallback_position < glass_include,
-  'selection fallback must follow static includes and precede generated glass')
-assert(conf:find('\ninclude ', fallback_position + #fallback_include, true) == glass_include,
-  'no include may intervene between selection fallback and generated glass')
-assert(not conf:find('\ninclude ', glass_include + 1, true),
-  'generated glass include must be the final include')
+local includes = {}
+for path in ('\n' .. conf):gmatch('\ninclude ([^\n]+)') do
+  includes[#includes + 1] = path
+end
+assert(vim.deep_equal({ unpack(includes, math.max(1, #includes - 3)) }, {
+  '${HOSTNAME}.conf',
+  'noctalia-selection-fallback.conf',
+  'prism-generated.conf',
+  '${HOME}/.cache/noctalia/nvim-glass/current/kitty-glass.conf',
+}), 'kitty.conf must end its includes with host, selection fallback, Prism, then promoted glass')
 
 print('OK palette')
