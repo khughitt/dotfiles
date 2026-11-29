@@ -83,3 +83,24 @@ terminal.background.opacity.inactive: 0
 terminal.apps:
   - kitty
   - com.mitchellh.ghostty
+_wallpapers:
+  93ee843e:
+    _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20230523_182118776.jpg
+    glass.backdropBlur: true
+    glass.inactive.roughness: 0.47
+    glass.tintAccentMix: 0.19
+    glass.attenuationDistance: 63
+    glass.inactive.attenuationDistance: 67
+    glass.ior: 1.12
+    glass.inactive.ior: 1.64
+    glass.thickness: 84.4
+    glass.inactive.thickness: 91.9
+    glass.saturation: 1
+    glass.inactive.reflection: 0.15
+    glass.bypass.iridescence: true
+    glass.ring.gap: 1
+    glass.ring.width: 0.9
+    glass.ring.accent: 0.7
+    glass.ring.beamNoiseHz: 11
+    glass.edgeHighlight: 0.07
+    glass.inactive.noise: 0.13
