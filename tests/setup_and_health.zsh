@@ -2689,10 +2689,12 @@ test_dotfiles_health_flags_files_the_tree_does_not_own() {
   mkdir -p "${fixture}/bin" "${fixture}/lib" "${fixture}/kitty"
   cp "${repo_root}/bin/dotfiles-health" "${fixture}/bin/"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "${fixture}/lib/"
-  run_fixture_command "$tmp" git -C "$fixture" -c init.defaultBranch=main init -q
+  mkdir -p "$fixture/.git/objects" "$fixture/.git/refs"
+  print -r -- 'ref: refs/heads/main' > "$fixture/.git/HEAD"
   [[ "$(run_fixture_command "$tmp" git -C "$fixture" rev-parse --show-toplevel)" == "${fixture:A}" &&
      "$(run_fixture_command "$tmp" git -C "$fixture" rev-parse --absolute-git-dir)" == "${fixture:A}/.git" ]] || \
     fail "Kitty leak-check fixture does not have an isolated Git repository"
+  run_fixture_command "$tmp" git -C "$fixture" -c init.defaultBranch=main init -q
   print -r -- 'tracked' > "${fixture}/kitty/kitty.conf"
   run_fixture_command "$tmp" git -C "$fixture" add kitty/kitty.conf
   print -r -- 'left behind by an application' > "${fixture}/kitty/os-local.conf"
