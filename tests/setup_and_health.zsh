@@ -3300,7 +3300,8 @@ test_setup_backs_up_existing_regular_configs_and_refuses_existing_bak() {
 }
 
 test_setup_and_launchers_resolve_registered_checkouts_outside_home_d() {
-  local tmp relocated_tmp ext_xdg output exit_status
+  local tmp relocated_tmp ext_xdg fixture output exit_status entry tree_path
+  local -a theme_paths theme_before
   tmp=$(make_tmpdir)
   relocated_tmp=$(make_tmpdir)
   ext_xdg=$(make_tmpdir)
@@ -3382,13 +3383,28 @@ EOF
     fail "bin/walictl did not execute relocated walictl: ${output}"
 
   # 2. Verify setup.sh phases (preflight, graphical-config, systemd, noctalia-plugins) and bin/dotfiles-health resolve relocated checkouts via XDG_CONFIG_HOME
+  theme_paths=(kitty/prism-generated.conf niri/prism.kdl)
+  for entry in "${DOTFILES_NOCTALIA_GENERATED[@]}"; do
+    theme_paths+=("${entry%%:*}")
+  done
+  for tree_path in "${theme_paths[@]}"; do
+    theme_before+=("$(stat -c '%d:%i %y %z %N' -- "${repo_root}/$tree_path" 2>/dev/null || print -r -- absent)")
+  done
+  fixture="${tmp}/repo"
+  mkdir -p "$fixture"
+  # Stage tracked working files without copying Git metadata or live state.
+  env -i HOME="${tmp}/home" PATH=/usr/bin:/bin \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -C "$repo_root" ls-files -z | tar -C "$repo_root" --null -T - -cf - | \
+    tar -C "$fixture" -xf -
+
   output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
     XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
     XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
     WORKTREE_SCAN_ROOT="${tmp}/missing-scan-root" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
     PATH="${tmp}/bin:/usr/bin:/bin" \
-    bash "${repo_root}/setup.sh" --link-only \
+    bash "$fixture/setup.sh" --link-only \
     --only preflight,shell,common-config,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
     fail "setup.sh failed with relocated checkouts: ${output}"
 
@@ -3410,8 +3426,15 @@ EOF
     XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
     PATH="${tmp}/bin:${tmp}/home/bin:${tmp}/home/.local/bin:/usr/bin:/bin" \
-    "${repo_root}/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
+    "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
     fail "dotfiles-health failed with relocated checkouts: ${output}"
+
+  local i
+  for (( i = 1; i <= ${#theme_paths}; i++ )); do
+    tree_path="${theme_paths[$i]}"
+    [[ "$(stat -c '%d:%i %y %z %N' -- "${repo_root}/$tree_path" 2>/dev/null || print -r -- absent)" == "${theme_before[$i]}" ]] || \
+      fail "relocated checkout test changed ${tree_path} in the source checkout"
+  done
 
   # 3. Verify fallback when a prefix (fam) is omitted from projects.toml or tasks is absent
   output=$(env -i HOME="${tmp}/home" XDG_CONFIG_HOME="$ext_xdg" \
