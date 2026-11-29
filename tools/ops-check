@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ops-check version 22
+# ops-check version 24
 """Hygiene checks shared by every project: `ops-check` from anywhere inside a repository.
 
 Vendored from ops bin/ops-check as tools/ops-check and run first in a project's check
@@ -68,6 +68,7 @@ import stat
 import time
 import pathlib
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -98,6 +99,15 @@ PROJECT_KEYS = ("layout_allowed", "root_sources_allowed")
 LAYOUT_LINES = 10
 SOURCE_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".rs", ".go", ".sh")
 ROOT_SOURCE_EXEMPT = ("build.rs", "conftest.py", "*.config.js", "*.config.mjs", "*.config.cjs", "*.config.ts")
+TYPECHECK_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+DECLARATION_SUFFIXES = (".d.ts", ".d.mts", ".d.cts")
+JUST_NAME = r"[A-Za-z_][\w-]*"
+JUST_CHECK_HEADER = re.compile(rf"@?({JUST_NAME})\s*:\s*({JUST_NAME}(?:\s+{JUST_NAME})*)?\s*")
+JUST_ASSIGNMENT = re.compile(rf"({JUST_NAME})\s*:=\s*(.*)")
+QUOTED_WORD = r"""'[^']*'|"(?:[^"\\]|\\.)*["]"""
+JUST_TERM = re.compile(rf"{QUOTED_WORD}|{JUST_NAME}")
+JUST_INTERPOLATION = re.compile(rf"\{{\{{\s*({JUST_NAME})\s*\}}\}}")
+SHELL_BOUNDARY = re.compile(rf"{QUOTED_WORD}|\\.|&&|[;&|<>()\x60$#\r\n]")
 # Adopted contracts under tools/ -> their source in ops (ops bin/vendored's ADOPTED).
 ADOPTED = {
     "code-organization.md": "docs/code-organization.md",
@@ -533,12 +543,196 @@ def tracked(root, query=git):
     return (query(root, "ls-files", "-z") or "").split("\0")[:-1]
 
 
+def justfile_path(root):
+    for name in ("justfile", "Justfile"):
+        path = root / name
+        if path.is_file():
+            return path
+    return None
+
+
 def recipes(root):
     """Recipe names in the justfile, or None when there is no justfile to claim against."""
-    for name in ("justfile", "Justfile"):
-        if (root / name).is_file():
-            return name, set(JUSTFILE_RECIPE.findall((root / name).read_text()))
+    path = justfile_path(root)
+    if path is not None:
+        return path.name, set(JUSTFILE_RECIPE.findall(path.read_text()))
     return None, None
+
+
+def check_recipe_graph(source):
+    """Read plain recipe headers, their body lines, and literal assignment expressions."""
+    recipes, assignments = {}, {}
+    body = None
+    script_attribute = False
+    for line in source.splitlines():
+        if line[:1].isspace():
+            if body is not None:
+                body.append(line.strip())
+            continue
+        if not line or line.startswith("#"):
+            continue
+        body = None
+        if line.startswith("["):
+            script_attribute |= line.startswith("[script")
+            continue
+        header = JUST_CHECK_HEADER.fullmatch(line.partition("#")[0])
+        if header:
+            name, dependencies = header.groups()
+            lines = []
+            recipes[name] = ((dependencies or "").split(), lines)
+            if not script_attribute:
+                body = lines
+        elif assignment := JUST_ASSIGNMENT.fullmatch(line):
+            name, expression = assignment.groups()
+            assignments[name] = expression
+        script_attribute = False
+    return recipes, assignments
+
+
+def literal_just_value(expression, assignments, active):
+    """Resolve the supported concatenation subset without evaluating Just."""
+    terms = []
+    while term := JUST_TERM.match(expression):
+        word = term[0]
+        if word.startswith("'"):
+            value = word[1:-1]
+        elif word.startswith('"'):
+            try:
+                value = json.loads(word)
+            except ValueError:
+                return None
+        elif word not in active and word in assignments:
+            value = literal_just_value(assignments[word], assignments, active | {word})
+        else:
+            return None
+        if value is None:
+            return None
+        terms.append(value)
+        rest = expression[term.end():].lstrip()
+        if not rest or rest.startswith("#"):
+            return "".join(terms)
+        if not rest.startswith("+"):
+            return None
+        expression = rest[1:].lstrip()
+    return None
+
+
+def shell_command_words(line):
+    """Read simple commands separated by unquoted &&, or decline the whole line."""
+    parts = []
+    start = 0
+    for boundary in SHELL_BOUNDARY.finditer(line):
+        word = boundary[0]
+        if word == "&&":
+            parts.append(line[start:boundary.start()])
+            start = boundary.end()
+        elif word == "#":
+            if boundary.start() == start or line[boundary.start() - 1].isspace():
+                line = line[:boundary.start()]
+                break
+        elif not word.startswith(("'", '"', "\\")):
+            return []
+    parts.append(line[start:])
+    try:
+        return [shlex.split(part) for part in parts]
+    except ValueError:
+        return []
+
+
+def manifest_command(manifest, section, name):
+    entries = manifest.get(section)
+    value = entries.get(name) if isinstance(entries, dict) else None
+    return isinstance(value, str) and bool(value.strip())
+
+
+def is_typecheck(words, manifest):
+    if words[:1] == ["tsc"] or words[:3] in (
+        ["npx", "--no-install", "tsc"], ["bunx", "--no-install", "tsc"],
+    ):
+        return True
+    if words[:2] == ["bunx", "tsc"]:
+        return manifest_command(manifest, "devDependencies", "typescript")
+    return words[:3] == ["npm", "run", "typecheck"] and manifest_command(manifest, "scripts", "typecheck")
+
+
+def expand_just_command(command, assignments):
+    def replace(match):
+        name = match[1]
+        value = literal_just_value(assignments.get(name, ""), assignments, {name})
+        return match[0] if value is None else value
+
+    expanded = JUST_INTERPOLATION.sub(replace, command)
+    return "" if "{{" in expanded else expanded
+
+
+def has_typecheck(source, manifest):
+    recipes, assignments = check_recipe_graph(source)
+    pending = ["check"]
+    visited = set()
+    while pending:
+        recipe = pending.pop()
+        if recipe in visited or recipe not in recipes:
+            continue
+        visited.add(recipe)
+        dependencies, lines = recipes[recipe]
+        pending.extend(dependencies)
+        if next((line for line in lines if line), "").startswith("#!"):
+            continue
+        continued = False
+        for line in lines:
+            if continued or line.endswith("\\"):
+                continued = line.endswith("\\")
+                continue
+            commands = shell_command_words(line.removeprefix("@"))
+            if len(commands) == 1 and len(commands[0]) == 2 and commands[0][0] == "just":
+                pending.append(commands[0][1])
+            for words in commands:
+                if is_typecheck(words, manifest):
+                    return True
+                if words[:1] == ["{{tt}}"]:
+                    wrapper = expand_just_command(words[0], assignments)
+                    words = wrapper.split() + words[1:]
+                if words[:2] == ["python3", "tools/tt"] and words[3:4] == ["--"]:
+                    words = words[4:]
+                if len(words) != 3 or words[:2] != ["sh", "-c"]:
+                    continue
+                payload = expand_just_command(words[2], assignments)
+                if any(is_typecheck(command, manifest) for command in shell_command_words(payload)):
+                    return True
+    return False
+
+
+def typecheck_findings(root, files):
+    """Require recognized type-check wiring for repositories with tracked JS or TS."""
+    if "package.json" not in files or not any(
+        path.endswith(TYPECHECK_SUFFIXES)
+        and not path.endswith(DECLARATION_SUFFIXES)
+        and "node_modules" not in path.split("/")[:-1]
+        for path in files
+    ):
+        return
+    try:
+        manifest = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        yield "package.json", 0, f"cannot check type-check wiring: {error}"
+        return
+    if not isinstance(manifest, dict):
+        yield "package.json", 0, "cannot check type-check wiring: expected a JSON object"
+        return
+    justfile = justfile_path(root)
+    if justfile is not None:
+        try:
+            recipes = justfile.read_text(encoding="utf-8")
+        except (OSError, ValueError) as error:
+            yield justfile.name, 0, f"cannot check type-check wiring: {error}"
+            return
+        if has_typecheck(recipes, manifest):
+            return
+    yield (justfile.name if justfile is not None else "justfile"), 0, (
+        "tracked JavaScript or TypeScript requires a type checker in just check; "
+        "wire npx --no-install tsc --noEmit (bunx --no-install for Bun) or "
+        "npm run typecheck into the check recipe (check_code_cmd in the split template)"
+    )
 
 
 def prose_lines(text):
@@ -642,6 +836,7 @@ def findings(root, projects, values, explicit_banned):
             yield path, 0, "agent scratch under .agents/ is tracked"
     yield from layout_findings(root, files, values, explicit_banned)
     yield from root_source_findings(root, files)
+    yield from typecheck_findings(root, files)
     yield from adopted_findings(root, set(files), projects)
 
 
