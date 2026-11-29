@@ -21,6 +21,15 @@ structure Point where
   x : Float
   y : Float
 
+-- inductive types ("recursive sum types)
+inductive Bool where
+  | false : Bool
+  | true : Bool
+
+inductive Nat where
+  | zero : Nat
+  | succ (n : Nat) : Nat
+
 -- type defs
 def Str : Type := String
 
@@ -38,4 +47,5 @@ if .. then .. else
 -- sources:
 --
 -- 1. https://lean-lang.org/functional_programming_in_lean/Getting-to-Know-Lean/
+-- 2. https://lean-lang.org/functional_programming_in_lean/Getting-to-Know-Lean/Datatypes-and-Patterns/
 --------------------------------------------------------------------------------
