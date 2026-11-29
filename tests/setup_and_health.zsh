@@ -721,7 +721,7 @@ test_bash_config_is_native_and_minimal() {
       bash --noprofile --rcfile "${repo_root}/bashrc" -i -c '
         set -euo pipefail
 
-        [[ "$PATH" == *"$HOME/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/bin:/bin"* ]]
+        [[ "$PATH" == "$HOME/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/bin:/bin" ]]
         [[ "$EDITOR" == nvim ]]
         [[ "$PAGER" == "less -R" ]]
         [[ "$HISTCONTROL" == ignoreboth:erasedups ]]
