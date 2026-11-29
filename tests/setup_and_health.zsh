@@ -3393,7 +3393,9 @@ EOF
   fixture="${tmp}/repo"
   mkdir -p "$fixture"
   # Stage tracked working files without copying Git metadata or live state.
-  git -C "$repo_root" ls-files -z | tar -C "$repo_root" --null -T - -cf - | \
+  env -i HOME="${tmp}/home" PATH=/usr/bin:/bin \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -C "$repo_root" ls-files -z | tar -C "$repo_root" --null -T - -cf - | \
     tar -C "$fixture" -xf -
 
   output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
