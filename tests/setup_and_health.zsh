@@ -288,6 +288,15 @@ child_env() {
   done
 }
 
+run_fixture_command() {
+  local tmp="$1"
+  local -a reply
+  shift
+
+  child_env "$tmp"
+  env -i "${reply[@]}" "$@"
+}
+
 seed_external_checkouts() {
   local tmp="$1"
   local tasks_reg="${XDG_CONFIG_HOME_OVERRIDE:-${tmp}/config}/tasks/projects.toml"
@@ -650,8 +659,7 @@ EOF
     chmod +x "${tmp}/bin/${command}"
   done
 
-  child_env "$tmp"
-  env -i "${reply[@]}" \
+  run_fixture_command "$tmp" \
     DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
     bash "${setup_root}/setup.sh" "$@"
 }
@@ -662,8 +670,7 @@ run_health() {
 
   install_test_stubs "$tmp"
 
-  child_env "$tmp"
-  env -i "${reply[@]}" "${repo_root}/bin/dotfiles-health" "$@"
+  run_fixture_command "$tmp" "${repo_root}/bin/dotfiles-health" "$@"
 }
 
 prepare_health_fixture() {
@@ -951,8 +958,7 @@ test_dotfiles_health_flags_a_copied_install() {
 
   for copy_path in "${tmp}/copy/bin/dotfiles-health" "${tmp}/home/bin/dotfiles-health"; do
     set +e
-    output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-      WORKTREE_SCAN_ROOT="${tmp}/home/d" "$copy_path" 2>&1)
+    output=$(run_fixture_command "$tmp" "$copy_path" 2>&1)
     exit_status=$?
     set -e
 
@@ -1136,9 +1142,8 @@ test_setup_link_only_creates_expected_links_without_external_clones() {
     [[ "${tmp}/home/.local/bin/${command}" -ef "${tmp}/home/d/ops/bin/${command}" ]] || \
       fail "expected ${command} on PATH from the ops checkout"
   done
-  child_env "$tmp"
   for event in pre-commit commit-msg pre-push; do
-    [[ "$(env -i "${reply[@]}" git config --global --get "hook.ops-policy-${event}.event")" == "$event" ]] || \
+    [[ "$(run_fixture_command "$tmp" git config --global --get "hook.ops-policy-${event}.event")" == "$event" ]] || \
       fail "expected a global ops-policy hook for ${event}"
   done
   [[ -d "${tmp}/config/lsd" && ! -L "${tmp}/config/lsd" ]] || \
@@ -2405,9 +2410,7 @@ test_clean_graphical_setup_creates_the_generated_theme_stubs() {
     "$fixture/niri/host_specific.sh" "${tmp}/bin/hostname" "${tmp}/bin/niri"
   prepare_manifest_fixture "$tmp" "$fixture"
 
-  HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_STATE_HOME="${tmp}/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --link-only --only graphical-config >/dev/null
 
   [[ -d "$fixture/prism/titan/contexts" ]] || \
@@ -2458,9 +2461,7 @@ test_setup_continues_past_a_failing_phase() {
   prepare_manifest_fixture "$tmp" "$fixture"
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --link-only --only graphical-config,mime 2>&1) || rc=$?
 
   [[ "$rc" -ne 0 ]] || \
@@ -2489,6 +2490,10 @@ test_preflight_reads_prism_sink_requirements() {
   cat > "${tmp}/home/d/prism/bin/prism" <<'EOF'
 #!/usr/bin/env bash
 [[ "$*" == requirements ]] || exit 64
+if [[ -v DOTFILES_TEST_PARENT_ONLY || -v XDG_RUNTIME_DIR ]]; then
+  printf 'requirements: unexpected test parent environment\n'
+  exit 1
+fi
 if [[ "${PRISM_REQUIREMENTS_STATUS:-0}" -ne 0 ]]; then
   printf 'requirements: debug-backdrop: qs is not installed — install quickshell (extra/quickshell)\n'
   printf 'requirements: niri: this niri does not accept the material node — install niri-material\n'
@@ -2503,9 +2508,7 @@ EOF
   done
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     PATH="${tmp}/bin:$PATH" PRISM_REQUIREMENTS_STATUS=1 \
     bash "$fixture/setup.sh" --link-only --only preflight 2>&1) || rc=$?
   [[ "$output" == *"MISSING  prism sink requirements"* ]] || \
@@ -2518,10 +2521,8 @@ EOF
     fail "preflight still restates a requirement the sink declares: ${output}"
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(DOTFILES_TEST_PARENT_ONLY=fake XDG_RUNTIME_DIR="${tmp}/runtime" \
+    run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --link-only --check 2>&1) || rc=$?
   [[ "$output" == *"ok       prism sink requirements"* ]] || \
     fail "preflight did not report prism's requirements as met: ${output}"
@@ -2529,9 +2530,7 @@ EOF
   # without node_modules prism cannot run; the finding above already names that
   rm -r "${tmp}/home/d/prism/node_modules"
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     PATH="${tmp}/bin:$PATH" PRISM_REQUIREMENTS_STATUS=1 \
     bash "$fixture/setup.sh" --link-only --only preflight 2>&1) || rc=$?
   [[ "$output" == *"MISSING  prism node dependencies"* ]] || \
@@ -2559,10 +2558,7 @@ test_preflight_reports_every_unmet_prerequisite_without_mutating() {
   chmod +x "${tmp}/bin/hostname"
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --headless --link-only --check 2>&1) || rc=$?
 
   [[ "$rc" -ne 0 ]] || \
@@ -2589,10 +2585,7 @@ test_preflight_reports_every_unmet_prerequisite_without_mutating() {
 
   # outside --check the same findings are reported but do not fail the phase
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --headless --link-only --only preflight 2>&1) || rc=$?
   [[ "$rc" -eq 0 ]] || \
     fail "preflight findings failed a normal run: ${output}"
@@ -2696,9 +2689,12 @@ test_dotfiles_health_flags_files_the_tree_does_not_own() {
   mkdir -p "${fixture}/bin" "${fixture}/lib" "${fixture}/kitty"
   cp "${repo_root}/bin/dotfiles-health" "${fixture}/bin/"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "${fixture}/lib/"
-  git -C "$fixture" init -q
+  run_fixture_command "$tmp" git -C "$fixture" -c init.defaultBranch=main init -q
+  [[ "$(run_fixture_command "$tmp" git -C "$fixture" rev-parse --show-toplevel)" == "${fixture:A}" &&
+     "$(run_fixture_command "$tmp" git -C "$fixture" rev-parse --absolute-git-dir)" == "${fixture:A}/.git" ]] || \
+    fail "Kitty leak-check fixture does not have an isolated Git repository"
   print -r -- 'tracked' > "${fixture}/kitty/kitty.conf"
-  git -C "$fixture" add kitty/kitty.conf
+  run_fixture_command "$tmp" git -C "$fixture" add kitty/kitty.conf
   print -r -- 'left behind by an application' > "${fixture}/kitty/os-local.conf"
   print -r -- 'per-machine' > "${tmp}/state/noctalia.conf"
   ln -s "${tmp}/state/noctalia.conf" "${fixture}/kitty/noctalia.conf"
@@ -2820,10 +2816,7 @@ test_dotfiles_health_resolves_its_root_through_a_symlinked_path() {
   ln -s "$repo_root" "${tmp}/tree-alias"
   install_test_stubs "$tmp"
 
-  output=$(HOME="${tmp}/home" XDG_CACHE_HOME="${tmp}/cache" \
-    XDG_CONFIG_HOME="${tmp}/config" XDG_DATA_HOME="${tmp}/data" \
-    XDG_STATE_HOME="${tmp}/home/.local/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "${tmp}/tree-alias/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
     fail "health failed when invoked through a symlinked root: ${output}"
   [[ "$output" == *"Dotfiles root: ${repo_root}"* ]] || \
@@ -2844,9 +2837,7 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
   # declared directory that does not exist yet
   printf 'identities: []\n' > "$fixture/familiar/identities.yaml"
 
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "dropbox-ignore phase failed: ${output}"
 
@@ -2861,9 +2852,7 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
     fail "phase did not create every declared directory"
 
   # idempotent: a second run marks nothing again
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "second dropbox-ignore run failed: ${output}"
   [[ "$output" == *"[SKIPPING] already ignored: crush/.crush/"* ]] || \
@@ -2873,9 +2862,7 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
 
   # a declared file that does not exist is left alone, not created
   rm "$fixture/familiar/identities.yaml"
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "dropbox-ignore run with a missing file failed: ${output}"
   [[ ! -e "$fixture/familiar/identities.yaml" ]] || \
@@ -2893,9 +2880,7 @@ test_setup_dropbox_ignore_phase_dry_run_writes_nothing() {
   cp "${repo_root}/setup.sh" "$fixture/setup.sh"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
 
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --dry-run --link-only --only dropbox-ignore 2>&1) || \
     fail "dry-run dropbox-ignore phase failed: ${output}"
   [[ "$output" == *"[DRY-RUN] attr -s com.dropbox.ignored -V 1 ${fixture}/fcitx/dbus"* ]] || \
@@ -2920,10 +2905,7 @@ test_dotfiles_health_fails_unmarked_declared_dropbox_ignore() {
   install_test_stubs "$tmp"
 
   set +e
-  output=$(HOME="${tmp}/home" XDG_CACHE_HOME="${tmp}/cache" \
-    XDG_CONFIG_HOME="${tmp}/config" XDG_DATA_HOME="${tmp}/data" \
-    XDG_STATE_HOME="${tmp}/home/.local/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1)
   exit_status=$?
   set -e
@@ -2933,10 +2915,7 @@ test_dotfiles_health_fails_unmarked_declared_dropbox_ignore() {
 
   attr -s com.dropbox.ignored -V 1 "$fixture/fcitx/dbus" >/dev/null
   set +e
-  output=$(HOME="${tmp}/home" XDG_CACHE_HOME="${tmp}/cache" \
-    XDG_CONFIG_HOME="${tmp}/config" XDG_DATA_HOME="${tmp}/data" \
-    XDG_STATE_HOME="${tmp}/home/.local/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1)
   set -e
   [[ "$output" != *"declared per-machine but syncing"* ]] || \
@@ -3160,8 +3139,7 @@ test_setup_converts_bin_directory_and_links_tracked_scripts() {
     fail "setup removed an unmanaged file in ~/bin"
 
   prepare_health_fixture "$tmp"
-  child_env "$tmp"
-  output=$(env -i "${reply[@]}" "${tmp}/home/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
+  output=$(run_fixture_command "$tmp" "${tmp}/home/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
     fail "dotfiles-health failed when invoked via ~/bin/dotfiles-health symlink: ${output}"
 
   rm "${tmp}/home/bin/prism"
