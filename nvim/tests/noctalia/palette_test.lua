@@ -134,8 +134,9 @@ assert(not conf:find('\nselection_foreground ', 1, true) and
   not conf:find('\nselection_background ', 1, true),
   'kitty.conf must delegate the selection fallback pair')
 local includes = {}
-for path in ('\n' .. conf):gmatch('\ninclude ([^\n]+)') do
-  includes[#includes + 1] = path
+for config_line in conf:gmatch('[^\r\n]+') do
+  local path = config_line:match('^%s*include%s+(%S.-)%s*$')
+  if path then includes[#includes + 1] = path end
 end
 assert(vim.deep_equal({ unpack(includes, math.max(1, #includes - 3)) }, {
   '${HOSTNAME}.conf',
