@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tt version 13
+# tt version 14
 """Timing wrapper and its reports.
 
     tt <target> -- <command> [args...]
@@ -544,7 +544,7 @@ def read_policy(cwd):
     return {"path": path, **doc}
 
 
-BROAD_TARGETS = ("test", "test-fast", "check-code")
+BROAD_TARGETS = ("test", "test-fast")
 
 
 def registry_present(env):
