@@ -8,9 +8,10 @@ paths: Git replaces an index by lock-file rename, so marking it once is not
 enough. Post-write hooks race the sync client, wrappers miss other Git callers,
 and conflict cleanup cannot prevent corruption.
 
-The `dropbox-ignore` setup phase appends these rules to
-`~/d/rules.dropboxignore`, preserving existing rules and adding nothing on a
-repeat run when its block is already last:
+The `dropbox-ignore` setup phase appends the native rules declared in
+`lib/dotfiles-setup-data.bash` to `~/d/rules.dropboxignore`. It keeps existing
+rules, appends only the lines the file lacks as one block, and adds nothing on
+a repeat run. The Git rules are:
 
 ```text
 **/.git/index*
@@ -31,6 +32,30 @@ does not sync. Every host must run setup. Verify that new indexes and atomic rep
 control still syncs, and staged content survives before accepting each host's
 migration. Earlier client-specific observations are not a guarantee of current
 client behavior.
+
+## Disposable directories
+
+The same phase adds directory rules for disposable trees: `node_modules`,
+`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.uv-cache` and
+`.snakemake`, each written as `**/<name>/`. A new matching directory stays local
+from creation, instead of uploading until the `dropbox-ignore-flux` timer marks
+it and then disappearing from the server and the other host.
+
+A rule matches more than directories. In the current Linux client, a rule ending
+in `/` also ignores a symlink or a regular file of that name, and matching is
+case-insensitive. A rule added for a directory that already syncs splits it:
+items already there keep syncing and new items stay local. Therefore:
+
+- `.venv` and `.worktrees` have no rule. work-link's relative links must reach
+  the other host.
+- Generic names (`build`, `dist`, `.svelte-kit`) have no rule. They can hold
+  tracked content, so the timer marks them only after its Git checks pass.
+- A path-scoped rule such as `/<project>/.envs/` is added only after the
+  existing synced tree has been migrated. That migration follows the same
+  two-host procedure as the checkouts below.
+
+The timer still marks matching directories that existed before the rules
+reached a host.
 
 ## Existing checkouts
 

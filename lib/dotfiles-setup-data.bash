@@ -12,6 +12,27 @@ DOTFILES_NOCTALIA_GENERATED=(
     "zathura/noctaliarc:zathura/noctaliarc"
 )
 
+# Native rules for the Dropbox root's rules.dropboxignore, applied per device to
+# items created after the rule exists. Git replaces its index inode, so the
+# index rules cover each replacement. The directory rules keep disposable trees
+# from uploading before the dropbox-ignore-flux sweep would mark them. A rule
+# also matches a symlink or file of that name and splits an already-synced tree
+# (new items local, old ones synced). So .venv and .worktrees stay out, because
+# work-link's links must reach the peer, and so do generic names such as build
+# and dist. setup.sh appends the rules a host's file lacks.
+DOTFILES_DROPBOX_RULES=(
+    "**/.git/index*"
+    "**/.git/sharedindex*"
+    "**/.git/next-index-*"
+    "**/node_modules/"
+    "**/__pycache__/"
+    "**/.pytest_cache/"
+    "**/.ruff_cache/"
+    "**/.mypy_cache/"
+    "**/.uv-cache/"
+    "**/.snakemake/"
+)
+
 # Per-machine state that applications write into this tree through the same
 # whole-directory ~/.config symlinks, and that must not cross to the other
 # machine: runtime caches, sockets, session databases, installed art. Each is

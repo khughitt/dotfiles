@@ -894,15 +894,17 @@ function setup_dropbox_ignores() {
         return 1
     fi
 
-    # Git replaces its index inode; native rules also ignore each replacement.
-    local rules_file="${HOME}/d/rules.dropboxignore" existing_rules=""
-    local git_rules=$'**/.git/index*\n**/.git/sharedindex*\n**/.git/next-index-*'
+    # Append, as one block, each native rule the host's file lacks as a line.
+    local rules_file="${HOME}/d/rules.dropboxignore" rule missing_rules=""
     if [[ -d "${HOME}/d" ]]; then
-        if [[ -e "$rules_file" ]]; then
-            existing_rules=$(tail -n 3 -- "$rules_file")
-        fi
-        if [[ "$existing_rules" != "$git_rules" ]]; then
-            run bash -c 'printf "\n%s\n" "$2" >> "$1"' bash "$rules_file" "$git_rules"
+        for rule in "${DOTFILES_DROPBOX_RULES[@]}"; do
+            if [[ -e "$rules_file" ]] && grep -Fxq -- "$rule" "$rules_file"; then
+                continue
+            fi
+            missing_rules+="${missing_rules:+$'\n'}${rule}"
+        done
+        if [[ -n "$missing_rules" ]]; then
+            run bash -c 'printf "\n%s\n" "$2" >> "$1"' bash "$rules_file" "$missing_rules"
         fi
     else
         echo "[SKIPPING] Dropbox root not present: ${HOME}/d"
