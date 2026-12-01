@@ -9,6 +9,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 GIT_RULES = "**/.git/index*\n**/.git/sharedindex*\n**/.git/next-index-*\n"
+DIR_RULES = (
+    "**/node_modules/\n**/__pycache__/\n**/.pytest_cache/\n**/.ruff_cache/\n"
+    "**/.mypy_cache/\n**/.uv-cache/\n**/.snakemake/\n"
+)
 
 
 @pytest.fixture
@@ -51,10 +55,26 @@ def test_setup_installs_git_rules_without_losing_local_rules(setup_home, existin
     result = run()
     assert result.returncode == 0, result.stdout + result.stderr
     content = rules.read_text()
-    assert content == (existing or "") + "\n" + GIT_RULES
+    assert content == (existing or "") + "\n" + GIT_RULES + DIR_RULES
     result = run()
     assert result.returncode == 0, result.stdout + result.stderr
     assert rules.read_text() == content
+
+
+def test_setup_appends_only_missing_rules(setup_home):
+    home, run = setup_home
+    rules = home / "d/rules.dropboxignore"
+    # A host set up before the directory rules: its file ends with the Git block,
+    # and a local rule already names one directory.
+    existing = "/lore/.git/modules/x/index*\n**/__pycache__/\n\n" + GIT_RULES
+    rules.write_text(existing)
+    result = run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    missing = DIR_RULES.replace("**/__pycache__/\n", "")
+    assert rules.read_text() == existing + "\n" + missing
+    result = run()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert rules.read_text() == existing + "\n" + missing
 
 
 def test_setup_dry_run_does_not_create_rules(setup_home):
