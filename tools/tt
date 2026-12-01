@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tt version 14
+# tt version 15
 """Timing wrapper and its reports.
 
     tt <target> -- <command> [args...]
@@ -35,8 +35,10 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import tomllib
+import unicodedata
 from xml.etree import ElementTree
 
 VERSION = 6
@@ -1147,63 +1149,108 @@ def _cell(value):
     return f"{value:.1f}" if isinstance(value, float) else str(value)
 
 
-def _table(heading, entry, all_targets):
+def _display_cells(text):
+    return sum(0 if unicodedata.combining(char) else 2
+               if unicodedata.east_asian_width(char) in {"W", "F"} else 1 for char in text)
+
+
+def _report_table(labels, rows, width, *, identity=1, numeric=()):
+    if not rows:
+        return []
+    sizes = [max(map(_display_cells, values)) for values in zip(labels, *rows)]
+
+    def aligned(fields, right=()):
+        padded = []
+        for index, (value, size) in enumerate(zip(fields, sizes)):
+            pad = " " * (size - _display_cells(value))
+            padded.append(pad + value if index in right else value + pad)
+        return "  " + "  ".join(padded).rstrip()
+
+    if sum(sizes) + 2 * len(sizes) <= width:
+        return [aligned(labels), *(aligned(row, numeric) for row in rows)]
+
+    lines = []
+    for row in rows:
+        lines.append("  " + " / ".join(row[:identity]))
+        line = ""
+        for label, value in zip(labels[identity:], row[identity:]):
+            field = f"{label}: {value}"
+            if line and _display_cells(f"{line}  {field}") > width:
+                lines.append(line)
+                line = ""
+            line = f"{line}  {field}" if line else f"    {field}"
+        if line:
+            lines.append(line)
+    return lines
+
+
+def _report_note(text, width, indent="  "):
+    return textwrap.wrap(text, width=width, initial_indent=indent, subsequent_indent=indent,
+                         break_long_words=False, break_on_hyphens=False)
+
+
+def _table(heading, entry, all_targets, width):
+    labels = ("target", "runs", "priced", "median (s)", "p90 (s)", "fail (%)", "empty",
+              "by agent", "executed", "skipped", "time (min)")
     rows = []
-    other = {}
+    other = []
     for name, target in sorted(entry["targets"].items()):
         if not all_targets and not target["front_door"]:
-            other[name] = target
+            other.append(target)
             continue
-        rows.append((name, target))
-    other_row = None
-    if other:
-        # Runs and time only: a median pooled over unrelated commands would mislead.
-        runs = sum(t["runs"] for t in other.values())
-        executed = sum(t["executed_runs"] for t in other.values())
-        skipped = sum(t["skipped_runs"] for t in other.values())
-        minutes = sum(t["total_seconds"] for t in other.values()) / 60
-        noun = "target" if len(other) == 1 else "targets"
-        other_row = (f"other ({len(other)} {noun})",
-                     f"{runs:>6}{'-':>8}{'-':>9}{'-':>9}{'-':>7}{'-':>7}  {minutes:.1f} min; {executed} executed, {skipped} skipped")
-    # The column widens to the longest row so the numeric columns stay aligned; the
-    # floor keeps short tables looking like they always have.
-    width = max([18] + [len(name) for name, _ in rows] + ([len(other_row[0])] if other_row else []))
-    out = [heading, f"  {'target':<{width}}{'runs':>6}{'priced':>8}{'median':>9}{'p90':>9}{'fail':>7}{'empty':>7}  claude/codex/agy/human; executed, skipped"]
-    for name, target in rows:
+        rate = target["failure_rate"]
         by = target["by_agent"]
-        out.append(f"  {name:<{width}}{target['runs']:>6}{target['priced_runs']:>8}{_cell(target['median']):>9}{_cell(target['p90']):>9}{_cell(target['failure_rate']):>7}{target['empty']:>7}  {by['claude']}/{by['codex']}/{by['agy']}/{by['human']}; {target['executed_runs']} executed, {target['skipped_runs']} skipped")
-    if other_row:
-        out.append(f"  {other_row[0]:<{width}}{other_row[1]}")
+        agent = "/".join(str(by[key]) for key in ("claude", "codex", "agy", "human"))
+        rows.append((name, str(target["runs"]), str(target["priced_runs"]),
+                     _cell(target["median"]), _cell(target["p90"]),
+                     "-" if rate is None else f"{rate * 100:.1f}",
+                     str(target["empty"]), agent, str(target["executed_runs"]),
+                     str(target["skipped_runs"]), "-"))
+    if other:
+        # A median pooled over unrelated commands would mislead.
+        noun = "target" if len(other) == 1 else "targets"
+        rows.append((f"other ({len(other)} {noun})", str(sum(t["runs"] for t in other)),
+                     "-", "-", "-", "-", "-", "-", str(sum(t["executed_runs"] for t in other)),
+                     str(sum(t["skipped_runs"] for t in other)),
+                     f"{sum(t['total_seconds'] for t in other) / 60:.1f}"))
     ratio = "-" if entry["fast_to_full"] is None else f"{entry['fast_to_full']:.2f}"
     minutes = entry["bypass_seconds"] / 60
-    out.append(f"  fast/full by agents: {ratio}   bypasses: {entry['bypasses']}; tool-call minutes containing bypasses: {minutes:.1f} ({entry['bypass_unknown']} unknown)")
-    out.append("")
-    return out
+    return [heading, *_report_table(labels, rows, width, numeric=(1, 2, 3, 4, 5, 6, 8, 9, 10)), "",
+            f"  Fast/full by agents: {ratio}", f"  Bypasses: {entry['bypasses']}",
+            *_report_note(f"Tool-call time with bypasses: {minutes:.1f} min "
+                          f"({entry['bypass_unknown']} unknown)", width), ""]
 
 
-def render(report, all_targets=False):
+def render(report, all_targets=False, *, width=100):
     out = []
     for prefix, entry in report["projects"].items():
-        out.extend(_table(prefix, entry, all_targets))
-    out.extend(_table("all projects", report["all"], all_targets))
+        out.extend(_table(prefix, entry, all_targets, width))
+    out.extend(_table("all projects", report["all"], all_targets, width))
     if report["slow_tests"]:
-        out.append(f"slow tests: median {SLOW_TEST_SECONDS:g} s or more "
-                   "(runs counts reports, a lower bound: each time a run listed the test among its five slowest, twice if it ran twice)")
-        out.append(f"  {'project':<10}{'median':>9}{'max':>9}{'runs':>6}  test [targets]")
-        for row in report["slow_tests"][:SLOW_TESTS_SHOWN]:
-            out.append(f"  {row['project']:<10}{row['median']:>9.1f}{row['max']:>9.1f}{row['runs']:>6}  "
-                       f"{row['test']} [{', '.join(row['targets'])}]")
+        out.append(f"Slow tests (median ≥ {SLOW_TEST_SECONDS:g} s)")
+        rows = [(row["project"], f"{row['median']:.1f}", f"{row['max']:.1f}",
+                 str(row["runs"]), row["test"], ", ".join(row["targets"]))
+                for row in report["slow_tests"][:SLOW_TESTS_SHOWN]]
+        out.extend(_report_table(("project", "median (s)", "max (s)", "runs", "test", "targets"),
+                                 rows, width, numeric=(1, 2, 3)))
         hidden = len(report["slow_tests"]) - SLOW_TESTS_SHOWN
         if hidden > 0:
             out.append(f"  … {hidden} more in --json")
         out.append("")
     if report["harvested"]:
-        out.append("harvested from fallback logs:")
+        out.append("Harvested from fallback logs")
         for checkout, n in report["harvested"].items():
-            out.append(f"  {n:>5}  {checkout}")
+            out.extend(_report_note(f"{n} runs from {checkout}", width))
+        out.append("")
     if report["skipped_lines"]:
-        out.append(f"skipped {report['skipped_lines']} malformed line(s)")
-    out.append("bypasses are Claude Code tool calls only: Codex has no bypass hook")
+        out.extend(_report_note(f"Skipped {report['skipped_lines']} malformed line(s)", width))
+        out.append("")
+    out.append("Key")
+    out.extend(_report_note("By agent: Claude Code / Codex / Antigravity / human.", width))
+    if report["slow_tests"]:
+        out.extend(_report_note("Slow-test runs count appearances in the five slowest tests of "
+                                "each timed run. This is a lower bound.", width))
+    out.extend(_report_note("Bypasses count Claude Code tool calls only.", width))
     return "\n".join(out) + "\n"
 
 
@@ -1228,7 +1275,8 @@ def report_main(argv, env):
     report = aggregate(select(lines, args.since, args.until, args.project, today))
     report["harvested"] = harvested
     report["skipped_lines"] = skipped
-    sys.stdout.write(json.dumps(report, indent=2) + "\n" if args.json else render(report, all_targets=args.all))
+    sys.stdout.write(json.dumps(report, indent=2) + "\n" if args.json else render(
+        report, all_targets=args.all, width=shutil.get_terminal_size((100, 0)).columns))
     return 0
 
 
@@ -1959,18 +2007,18 @@ def verify(lines, config, store, task_id, after, host, dry_run=False):
     return {"exit": 0 if rows and not outstanding else 1, "rows": rows, "noted": noted}
 
 
-def _render_verdicts(verdicts):
-    pw = max([len("project")] + [len(v["project"]) for v in verdicts]) + 2
-    tw = max([len("target")] + [len(v["target"]) for v in verdicts]) + 2
-    out = [f"  {'project':<{pw}}{'target':<{tw}}{'verdict':<14}{'median':>9}{'limit':>8}{'runs':>6}{'days':>6}{'aside':>7}{'widened':>9}  floor"]
-    for v in verdicts:
-        median = "-" if v["median"] is None else f"{v['median']:.1f}"
-        out.append(f"  {v['project']:<{pw}}{v['target']:<{tw}}{v['verdict']:<14}{median:>9}{_number(v['limit']) if v['limit'] is not None else '-':>8}"
-                   f"{v['runs']:>6}{v['days']:>6}{v['contended']:>7}{v['widened']:>9}  {v['floor'] or '-'}")
-    return "\n".join(out) + "\n"
+def _render_verdicts(verdicts, *, width=100):
+    labels = ("project", "target", "verdict", "median (s)", "limit (s)", "runs", "days",
+              "aside", "widened", "floor")
+    rows = [(v["project"], v["target"], v["verdict"], _cell(v["median"]),
+             _number(v["limit"]) if v["limit"] is not None else "-",
+             str(v["runs"]), str(v["days"]), str(v["contended"]), str(v["widened"]), v["floor"] or "-")
+            for v in verdicts]
+    lines = _report_table(labels, rows, width, identity=2, numeric=(3, 4, 5, 6, 7, 8))
+    return "\n".join(lines) + "\n" if lines else ""
 
 
-def _render_verify(result):
+def _render_verify(result, *, width=100):
     out = []
     for row in result["rows"]:
         if row["state"] == "not established":
@@ -1988,11 +2036,18 @@ def _render_verify(result):
                 detail = f" ({row['runs']} runs{widened}, {limit})"
             else:
                 detail = f" ({row['runs']} runs, median unavailable, {limit})"
-        out.append(f"  {row['host']:<10}{row['target']:<20}{row['state']}{detail}")
+        line = f"  {row['host']} / {row['target']}  {row['state']}{detail}"
+        if _display_cells(line) <= width or not detail:
+            out.append(line)
+        else:
+            out.append(f"  {row['host']} / {row['target']}")
+            out.extend(_report_note(row["state"] + detail, width, indent="    "))
     if any(row["state"] == "not applicable" for row in result["rows"]):
-        out.append("manual disposition required: retire each disabled host/target with the landed policy revision; not performance-verified")
+        out.append("")
+        out.extend(_report_note("manual disposition required: retire each disabled host/target "
+                                "with the landed policy revision; not performance-verified", width, indent=""))
     if result["noted"]:
-        out.append(f"noted: {result['noted']}")
+        out.extend(["", *_report_note(f"noted: {result['noted']}", width, indent="")])
     out.append("verified: every obligation is met" if result["exit"] == 0 else "not verified: obligations outstanding")
     return "\n".join(out) + "\n"
 
@@ -2029,6 +2084,7 @@ def latency_main(argv, env, out=sys.stdout, err=sys.stderr, now=None, host=None,
     for row in config["expired"]:
         err.write(f"tt latency: expired exception ignored: {row['project']} {row['target']} until {row['until']}\n")
     shared = shared_log(env)
+    width = shutil.get_terminal_size((100, 0)).columns
     store = TaskStore(roots, env=env)
     try:
         if args.command == "verify":
@@ -2040,7 +2096,7 @@ def latency_main(argv, env, out=sys.stdout, err=sys.stderr, now=None, host=None,
             with latency_lock(shared):
                 lines, skipped = wrapper_lines(shared, config, env)
                 result = verify(lines, config, store, args.task, after, host, dry_run=args.dry_run)
-            out.write(json.dumps(result, indent=2) + "\n" if args.json else _render_verify(result))
+            out.write(json.dumps(result, indent=2) + "\n" if args.json else _render_verify(result, width=width))
             return result["exit"]
         if args.command == "escalate":
             with latency_lock(shared):
@@ -2051,7 +2107,9 @@ def latency_main(argv, env, out=sys.stdout, err=sys.stderr, now=None, host=None,
             if args.json:
                 out.write(json.dumps(result, indent=2) + "\n")
             else:
-                out.write(_render_verdicts([v for v in result["verdicts"] if v["verdict"] in ("disabled", "advisory")]))
+                out.write(_render_verdicts(
+                    [v for v in result["verdicts"] if v["verdict"] in ("disabled", "advisory")],
+                    width=width))
                 for task_id in result["filed"]:
                     out.write(f"filed {task_id}\n")
                 for task_id, target in result["noted"]:
@@ -2068,7 +2126,7 @@ def latency_main(argv, env, out=sys.stdout, err=sys.stderr, now=None, host=None,
         if skipped:
             err.write(f"tt latency: skipped {skipped} line(s) with an unreadable timestamp\n")
         shown = [v for v in verdicts if v["verdict"] != "insufficient" or v["floor"] is not None]
-        out.write(json.dumps(verdicts, indent=2) + "\n" if args.json else _render_verdicts(shown))
+        out.write(json.dumps(verdicts, indent=2) + "\n" if args.json else _render_verdicts(shown, width=width))
         return 1 if any(v["verdict"] == "breach" for v in verdicts) else 0
     except TasksFailed as error:
         err.write(f"tt latency: {error}\n")
