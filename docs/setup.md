@@ -132,6 +132,16 @@ remain untouched. Another HOME or GIT_CONFIG_GLOBAL can bypass the include even
 when health passes. Retention detects observed packed state but retains a final
 race window; consult its owning project's synced Git state runbook for recovery.
 This is a host operation, including when only the source policy changed.
+
+Health warns when a Git `objects/maintenance.lock` in an immediate child
+repository of the synced root is over an hour old. It reports the local age
+and loose-object count. The lock can silently block automatic maintenance,
+and the peer host's state is unknown from this check. Leave the lock in place
+until you coordinate maintenance. Use a single writer to create a pack, verify
+that same pack on both hosts, prune the redundant loose objects separately,
+then decide whether to remove the lock. Deleting it can resume automatic
+packing and pruning before the peer has the pack.
+
 Capture sudoers installation is separate: see [capture setup](capture-host-setup.md).
 Agent session routing is separate: see [host CPU budget](host-budget.md).
 
