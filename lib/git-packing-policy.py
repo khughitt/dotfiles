@@ -36,35 +36,46 @@ def render_policy(home: Path, source: Path) -> bytes:
     return MARKER + ('[includeIf ' + quoted(pattern) + ']\n    path = ' + quoted(str(policy)) + '\n').encode('utf-8')
 
 
+def git_common_dir(repo: Path, git_env: dict[str, str]) -> Path | None:
+    if not repo.is_dir():
+        return None
+    git_dir = repo / '.git'
+    try:
+        git_dir.stat()
+    except FileNotFoundError:
+        if not (repo / 'HEAD').is_file() or not (repo / 'objects').is_dir():
+            return None
+        git_dir = repo
+    result = subprocess.run(['git', f'--git-dir={git_dir}', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                            env=git_env, capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError('Git could not resolve the common directory')
+    return Path(result.stdout.removesuffix('\n'))
+
+
 def report_stale_locks(root: Path) -> None:
     # Inspect each repository's own object store, even when called from a Git hook.
     git_env = dict(PATH=os.environ.get('PATH', os.defpath), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
     seen = set()
     now = time.time()
     for repo in sorted(root.iterdir()):
-        git_dir = repo / '.git'
-        if not git_dir.exists():
-            if not (repo / 'HEAD').is_file() or not (repo / 'objects').is_dir():
-                continue
-            git_dir = repo
-        result = subprocess.run(['git', f'--git-dir={git_dir}', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                                env=git_env, capture_output=True, text=True)
-        if result.returncode:
-            print(f'cannot inspect Git common directory for {str(repo)!r}')
-            continue
-        common = Path(result.stdout.removesuffix('\n'))
-        if not common.is_relative_to(root) or common in seen:
-            continue
-        seen.add(common)
-        lock = common / 'objects/maintenance.lock'
         try:
-            age = now - lock.lstat().st_mtime
-        except FileNotFoundError:
+            common = git_common_dir(repo, git_env)
+            if common is None or not common.is_relative_to(root) or common in seen:
+                continue
+            seen.add(common)
+            lock = common / 'objects/maintenance.lock'
+            try:
+                age = now - lock.lstat().st_mtime
+            except FileNotFoundError:
+                continue
+            if age <= 3600:
+                continue
+            result = subprocess.run(['git', f'--git-dir={common}', 'count-objects', '-v'],
+                                    env=git_env, capture_output=True, text=True)
+        except (OSError, ValueError) as exc:
+            print(f'cannot inspect Git maintenance for {str(repo)!r}: {exc}')
             continue
-        if age <= 3600:
-            continue
-        result = subprocess.run(['git', f'--git-dir={common}', 'count-objects', '-v'],
-                                env=git_env, capture_output=True, text=True)
         count = result.stdout.partition('\n')[0].removeprefix('count: ')
         objects = f'loose-object count: {count}' if result.returncode == 0 and count.isdecimal() else 'loose-object count unavailable'
         print(f'Git maintenance lock {str(lock)!r} is {age / 3600:.1f} hours old ({objects}). Peer host state is unknown.')

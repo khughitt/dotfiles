@@ -3044,7 +3044,7 @@ test_git_packing_health_reports_missing_and_stale_without_repair() {
 }
 
 test_git_packing_health_warns_for_stale_maintenance_locks() {
-  local tmp repo name stale_lock output warning
+  local tmp repo name stale_lock output warning unreadable
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   prepare_health_fixture "$tmp"
@@ -3075,7 +3075,13 @@ for name, minutes in zip(sys.argv[1:], (90, 90, 30), strict=True):
     os.utime(name, (timestamp, timestamp))
 PY
 
+  unreadable="${tmp}/home/d/00-unreadable"
+  mkdir -m 000 "$unreadable"
   output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || fail "$output"
+  if [[ ! -x "$unreadable" ]]; then
+    [[ "$output" == *'[WARN] cannot inspect Git maintenance'*'00-unreadable'* ]] ||
+      fail 'health omitted the unreadable child warning'
+  fi
   warning=$(print -r -- "$output" | rg --no-config 'maintenance\.lock') || fail 'health omitted the stale lock'
   [[ "$warning" == *'[WARN]'*'stale repo/.git/objects/maintenance.lock'*'1.5 hours old'*'loose-object count: 1'*'Peer host state is unknown'* ]] ||
     fail "health omitted the lock path, age, count, or peer limitation: $warning"
