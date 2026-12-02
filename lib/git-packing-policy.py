@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Render and verify the host-local include for synced Git packing defaults."""
+"""Manage the synced Git packing defaults and inspect maintenance locks."""
 import os
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 
 MARKER = b'# Managed by dotfiles git-packing-policy\n'
 POLICY = b'[gc]\n    packRefs = false\n[maintenance "pack-refs"]\n    enabled = false\n'
@@ -17,11 +19,16 @@ def quoted(value):
     return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
-def render_policy(home: Path, source: Path) -> bytes:
+def synced_root(home: Path) -> Path:
     root = (home / 'd').resolve(strict=True)
-    policy = source.resolve(strict=True) / 'git/synced-packing'
     if not root.is_dir():
         raise ValueError('~/d must resolve to a directory')
+    return root
+
+
+def render_policy(home: Path, source: Path) -> bytes:
+    root = synced_root(home)
+    policy = source.resolve(strict=True) / 'git/synced-packing'
     if policy.read_bytes() != POLICY:
         raise ValueError('tracked git/synced-packing differs from the required two-setting policy')
     # Git parses config quoting before its gitdir wildmatch pattern.
@@ -29,9 +36,49 @@ def render_policy(home: Path, source: Path) -> bytes:
     return MARKER + ('[includeIf ' + quoted(pattern) + ']\n    path = ' + quoted(str(policy)) + '\n').encode('utf-8')
 
 
+def report_stale_locks(root: Path) -> None:
+    # Inspect each repository's own object store, even when called from a Git hook.
+    git_env = dict(PATH=os.environ.get('PATH', os.defpath), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+    seen = set()
+    now = time.time()
+    for repo in sorted(root.iterdir()):
+        git_dir = repo / '.git'
+        if not git_dir.exists():
+            if not (repo / 'HEAD').is_file() or not (repo / 'objects').is_dir():
+                continue
+            git_dir = repo
+        result = subprocess.run(['git', f'--git-dir={git_dir}', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                                env=git_env, capture_output=True, text=True)
+        if result.returncode:
+            print(f'cannot inspect Git common directory for {str(repo)!r}')
+            continue
+        common = Path(result.stdout.removesuffix('\n'))
+        if not common.is_relative_to(root) or common in seen:
+            continue
+        seen.add(common)
+        lock = common / 'objects/maintenance.lock'
+        try:
+            age = now - lock.lstat().st_mtime
+        except FileNotFoundError:
+            continue
+        if age <= 3600:
+            continue
+        result = subprocess.run(['git', f'--git-dir={common}', 'count-objects', '-v'],
+                                env=git_env, capture_output=True, text=True)
+        count = result.stdout.partition('\n')[0].removeprefix('count: ')
+        objects = f'loose-object count: {count}' if result.returncode == 0 and count.isdecimal() else 'loose-object count unavailable'
+        print(f'Git maintenance lock {str(lock)!r} is {age / 3600:.1f} hours old ({objects}). Peer host state is unknown.')
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[0] == 'stale-locks':
+        try:
+            report_stale_locks(synced_root(Path(argv[1])))
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f'cannot scan Git maintenance locks: {exc}')
+        return 0
     if len(argv) != 3 or argv[0] not in ('write', 'check'):
-        print('git-packing-policy: expected write|check <home> <source>', file=sys.stderr)
+        print('git-packing-policy: expected write|check <home> <source> or stale-locks <home>', file=sys.stderr)
         return 1
     temporary = None
     try:

@@ -390,6 +390,13 @@ if packing_status=$(python3 "${DOTS_HOME}/lib/git-packing-policy.py" check "$HOM
 else
     fail "Git packing policy: ${packing_status}"
 fi
+if maintenance_status=$(python3 "${DOTS_HOME}/lib/git-packing-policy.py" stale-locks "$HOME" 2>&1); then
+    while IFS= read -r maintenance_warning; do
+        [[ -z "$maintenance_warning" ]] || warn "$maintenance_warning"
+    done <<< "$maintenance_status"
+else
+    warn "Git maintenance lock scan: ${maintenance_status}"
+fi
 
 opencode_local="${XDG_CONFIG_HOME}/opencode.local"
 if [[ -d "$opencode_local" && ! -L "$opencode_local" ]]; then

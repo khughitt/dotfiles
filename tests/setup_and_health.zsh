@@ -3043,6 +3043,48 @@ test_git_packing_health_reports_missing_and_stale_without_repair() {
   [[ ! -e "${tmp}/home/.gitconfig-synced" ]] || fail "health recreated missing include"
 }
 
+test_git_packing_health_warns_for_stale_maintenance_locks() {
+  local tmp repo name stale_lock output warning
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  prepare_health_fixture "$tmp"
+  for name in 'stale repo' fresh unlocked nested/old; do
+    repo="${tmp}/home/d/$name"
+    mkdir -p "$repo/.git/objects" "$repo/.git/refs"
+    print -- 'ref: refs/heads/main' > "$repo/.git/HEAD"
+    [[ "$(run_fixture_command "$tmp" git -C "$repo" rev-parse --show-toplevel)" == "$repo" ]] ||
+      fail "fixture Git top level escaped"
+    [[ "$(run_fixture_command "$tmp" git -C "$repo" rev-parse --absolute-git-dir)" == "$repo/.git" ]] ||
+      fail "fixture Git directory escaped"
+  done
+
+  repo="${tmp}/home/d/stale repo"
+  print -- 'loose object' | run_fixture_command "$tmp" git -C "$repo" hash-object -w --stdin >/dev/null
+  stale_lock="$repo/.git/objects/maintenance.lock"
+  run_fixture_command "$tmp" python3 - "$stale_lock" \
+    "${tmp}/home/d/nested/old/.git/objects/maintenance.lock" \
+    "${tmp}/home/d/fresh/.git/objects/maintenance.lock" <<'PY'
+import os
+from pathlib import Path
+import sys
+import time
+
+for name, minutes in zip(sys.argv[1:], (90, 90, 30), strict=True):
+    Path(name).touch()
+    timestamp = time.time() - minutes * 60
+    os.utime(name, (timestamp, timestamp))
+PY
+
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || fail "$output"
+  warning=$(print -r -- "$output" | rg --no-config 'maintenance\.lock') || fail 'health omitted the stale lock'
+  [[ "$warning" == *'[WARN]'*'stale repo/.git/objects/maintenance.lock'*'1.5 hours old'*'loose-object count: 1'*'Peer host state is unknown'* ]] ||
+    fail "health omitted the lock path, age, count, or peer limitation: $warning"
+  [[ "$warning" != *$'\n'* ]] || fail "health reported more than one maintenance lock: $warning"
+  [[ -f "$stale_lock" ]] || fail 'health removed the stale lock'
+  [[ "$(run_fixture_command "$tmp" git -C "$repo" count-objects -v)" == 'count: 1'$'\n'* ]] ||
+    fail 'health changed the loose-object count'
+}
+
 test_setup_links_hostkit_budget_for_known_host() {
   local tmp
   tmp=$(make_tmpdir)
