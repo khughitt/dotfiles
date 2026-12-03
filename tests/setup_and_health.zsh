@@ -508,7 +508,12 @@ for kind, link, target, sr in sorted(entries, key=lambda e: (e[0] != "directory"
             name, detail = "create", ""
     else:
         if link.is_symlink():
-            name, detail = ("ok", "") if (link.exists() and owns(link, target)) else ("repoint", f"was {os.readlink(link)}")
+            if link.exists() and owns(link, target):
+                name, detail = "ok", ""
+            elif link.exists() and not link.resolve().is_relative_to(args.root.resolve()):
+                name, detail = "refuse", f"a foreign link is there: {os.readlink(link)}"
+            else:
+                name, detail = "repoint", f"was {os.readlink(link)}"
         elif link.exists():
             name, detail = "refuse", f"a real {'directory' if link.is_dir() else 'file'} is there"
         else:
@@ -1981,7 +1986,7 @@ test_dotfiles_health_fails_a_retention_unit_outside_the_hostkit_checkout() {
   exit_status=$?
   set -e
   (( exit_status != 0 )) || fail "health accepted a retention timer outside the hostkit checkout"
-  [[ "$output" == *"repoint"$'\t'"${tmp}/config/systemd/user/git-index-retention.timer"* ]] || \
+  [[ "$output" == *"refuse"$'\t'"${tmp}/config/systemd/user/git-index-retention.timer"* ]] || \
     fail "health did not name the wrong retention link: ${output}"
 }
 
@@ -2245,7 +2250,7 @@ test_dotfiles_health_fails_a_convergence_unit_outside_the_hostkit_checkout() {
     exit_status=$?
     set -e
     (( exit_status != 0 )) || fail "health accepted ${unit} outside the hostkit checkout"
-    [[ "$output" == *"repoint"$'\t'"${tmp}/config/systemd/user/${unit}"* ]] || \
+    [[ "$output" == *"refuse"$'\t'"${tmp}/config/systemd/user/${unit}"* ]] || \
       fail "health did not name the wrong ${unit} link: ${output}"
     [[ "$output" != *"prepared, awaiting host approval: git-index-health.timer"* ]] || \
       fail "health called convergence prepared with ${unit} outside hostkit: ${output}"
