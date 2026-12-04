@@ -3,4 +3,5 @@ sync_root = "~/d"
 anchor_name = ".dropbox-work"
 
 [sync]
+root_marker = ".dropbox"
 ignore_xattr = "com.dropbox.ignored"
