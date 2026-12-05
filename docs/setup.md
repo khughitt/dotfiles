@@ -48,6 +48,9 @@ Without `--only`, setup runs its normal sequence. Link declarations in
 [install.toml](../install.toml), [install-linux.toml](../install-linux.toml) and
 [install-graphical.toml](../install-graphical.toml) are applied by `hostkit-links`;
 [setup.sh](../setup.sh) and [lib](../lib/) define phase behavior.
+The common and Linux manifests opt in to the tasks project registry for their
+cross-checkout links. The linked [hostkit configuration](../hostkit/config.toml)
+enables the host's worktree setup, cleanup and smoke-process rules.
 
 ```sh
 ./setup.sh --link-only --headless --only shell,systemd

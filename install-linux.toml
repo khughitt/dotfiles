@@ -1,3 +1,5 @@
+project_registry = "tasks"
+
 include = [
     "hostkit:install.toml",
 ]

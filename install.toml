@@ -1,3 +1,5 @@
+project_registry = "tasks"
+
 [directories]
 "~/bin" = "bin"
 "$XDG_CONFIG_HOME/lsd" = "lsd"

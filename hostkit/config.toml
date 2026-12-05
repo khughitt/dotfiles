@@ -5,3 +5,15 @@ anchor_name = ".dropbox-work"
 [sync]
 root_marker = ".dropbox"
 ignore_xattr = "com.dropbox.ignored"
+
+[worktree]
+setup_just = true
+harvest_tt = true
+protect_ignored = true
+protected_dirs = [".superpowers/sdd"]
+launcher_dirs = ["~/bin", "~/.local/bin"]
+niri_configs = ["niri/config.kdl"]
+lock_prefix = "on WORK_ROOT storage"
+
+[load]
+smoke_worktree_suffix = "-smoke"
