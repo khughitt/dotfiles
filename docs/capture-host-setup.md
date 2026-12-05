@@ -36,11 +36,12 @@ display. Its writes act on GPU 0 and every fan it reports. `gpu-ctl status`
 needs no privilege. `fan auto` hands the fans back to the card's own curve,
 which stops them at idle (zero RPM). `fan N` holds them at N%, and the rule
 and the helper both refuse anything below 45, the floor above the measured
-stall edge that `gpu-fan-curve` uses. In a desktop session `gpu-fan-curve`
-re-asserts manual control within its 60 s verify, so a fan change made there
-does not last. A fan hold outlives the command and nothing watches temperature
-from a TTY, so a caller that sets one restores the previous state in an EXIT
-trap. `50-gpu-ctl` also pins `env_reset` for the helper, and the helper clears
+stall edge that `gpu-fan-curve` uses. While `gpu-fan-curve.service` is active
+(in a desktop or TTY session, since it drives NVML directly), it re-asserts
+manual control within its 60 s verify, so a fan change made while the service
+is running does not last. When `gpu-fan-curve.service` is stopped, a fan hold
+outlives `gpu-ctl` and nothing watches temperature, so a caller that sets one
+restores the previous state in an EXIT trap. `50-gpu-ctl` also pins `env_reset` for the helper, and the helper clears
 its environment before loading NVML, which reads debug variables such as
 `__NVML_DBG_FILE`.
 
