@@ -122,7 +122,7 @@ smartd -q showtests -c /etc/smartd.conf | grep "type L"
 
 Zero scheduled long tests is a failure if a long test was intended.
 
-## GPU fan floor (NVIDIA and Wayland)
+## GPU fan floor (NVIDIA NVML)
 
 The tracked daemon prevents repeated zero-RPM fan cycling on the configured GPU:
 
@@ -132,19 +132,32 @@ install -m 0644 systemd/system/gpu-fan-curve.service /etc/systemd/system/
 systemctl enable --now gpu-fan-curve
 ```
 
-It uses `nvidia-settings` with root and the live Wayland socket/runtime directory;
-`DISPLAY` alone is insufficient for this route. It discovers the socket rather
-than assuming a stable name. An XNVCtrl client reporting no coolers is not evidence
-that the GPU lacks fans. Read actual fan RPM while establishing a safe floor for
-new hardware; commanded PWM is not tachometer evidence.
+It drives NVML directly through `libnvidia-ml.so.1` as root using an isolated
+system Python interpreter (`python3 -I`) and clears its environment before
+loading NVML, so it needs no display server, Wayland socket, `nvidia-settings`,
+or `nvidia-smi`, and never touches a user's runtime directory or dconf state.
+An XNVCtrl client reporting no coolers is not evidence that the GPU lacks fans.
+Read actual fan RPM while establishing a safe floor for new hardware; commanded
+PWM is not tachometer evidence.
 
-The current curve uses a 45% floor, rising through 55/70% to 100% at 85 °C.
-Manual mode owns the entire curve. The daemon restores automatic mode on stop,
-signal, unreadable temperature or its 88 °C safety ceiling; ExecStopPost also
-attempts restoration. If the Wayland session disappears, driver access can fail,
-so verify fan state rather than assuming cleanup succeeded. The separate
-[capture helper](capture-host-setup.md) uses NVML and requires its own restoration
-trap for a persistent fan hold.
+The current curve uses a 45% floor, rising through 55/70% to 100% at 85 °C, and
+re-checks every fan's control policy and target every 60 s to undo silent
+external resets. Manual mode owns the entire curve. Failure policy:
+
+- NVML initialization failures (such as a driver/library version mismatch) are
+  logged once per distinct error as read failures, leave fans on card control,
+  and retry every 15 s.
+- Temperature or fan read/write failures while open are logged, attempt
+  best-effort restoration of automatic control across every fan, close the NVML
+  handle so the next retry re-initializes cleanly, and back off for 15 s.
+- Temperatures at or above the 88 °C safety ceiling hand every fan back to
+  automatic control once per overtemp episode and re-engage below 88 °C.
+- Stop, signal, and `ExecStopPost` run `--revert` via NVML (including in TTY
+  sessions). If NVML itself is unavailable (for example during a driver
+  mismatch), `--revert` logs the failure and exits cleanly; verify fan state
+  with `gpu-ctl status` after driver recovery. The separate
+  [capture helper](capture-host-setup.md) also uses NVML and requires its own
+  restoration trap for a persistent fan hold.
 
 `StartLimitIntervalSec` belongs in the systemd Unit section. Read the applied
 value with `systemctl show gpu-fan-curve -p StartLimitIntervalUSec`; ignored keys
