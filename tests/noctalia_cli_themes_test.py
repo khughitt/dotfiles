@@ -135,6 +135,7 @@ def test_setup_keeps_yazi_generated_flavor_outside_repo(tmp_path: Path) -> None:
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     shutil.copy2(hostkit_src / "bin/hostkit-links", hostkit_dir / "bin/hostkit-links")
+    shutil.copy2(hostkit_src / "bin/hostkit-config", hostkit_dir / "bin/hostkit-config")
     shutil.copy2(hostkit_src / "install.toml", hostkit_dir / "install.toml")
     for stub in ("work-link", "worktree", "host-budget", "host-load", "host-drift"):
         p = hostkit_dir / "bin" / stub
@@ -142,13 +143,19 @@ def test_setup_keeps_yazi_generated_flavor_outside_repo(tmp_path: Path) -> None:
         p.chmod(0o755)
     for unit in ("work-link.service", "work-link.timer"):
         (hostkit_dir / "systemd/user" / unit).write_text("")
+    ops_dir = home / "d/ops"
+    (ops_dir / "bin").mkdir(parents=True)
+    for name in ("gh", "ops-policy"):
+        (ops_dir / "bin" / name).write_text("#!/bin/sh\n")
     (config / "tasks").mkdir(parents=True)
-    (config / "tasks/projects.toml").write_text(f'[projects]\nhostkit = "{hostkit_dir}"\n')
+    (config / "tasks/projects.toml").write_text(
+        f'[projects]\nhostkit = "{hostkit_dir}"\nops = "{ops_dir}"\n'
+    )
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(home),
-        "USER": os.environ.get("USER", "yazi-test"),
-        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "USER": "yazi-test",
+        "LANG": "C.UTF-8",
         "XDG_CACHE_HOME": str(tmp_path / "cache"),
         "XDG_CONFIG_HOME": str(config),
         "XDG_DATA_HOME": str(tmp_path / "data"),
@@ -173,6 +180,14 @@ def test_setup_keeps_yazi_generated_flavor_outside_repo(tmp_path: Path) -> None:
         stderr=subprocess.PIPE,
         text=True,
     )
+
+    assert (home / ".local/bin/gh").samefile(ops_dir / "bin/gh")
+    settings = subprocess.check_output(
+        ["python3", str(hostkit_dir / "bin/hostkit-config"), "--sh"],
+        env=env,
+        text=True,
+    )
+    assert "HOSTKIT_LOCK_PREFIX='on WORK_ROOT storage'" in settings
 
     yazi = config / "yazi"
     assert yazi.is_dir() and not yazi.is_symlink()
