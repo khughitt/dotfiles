@@ -19,7 +19,8 @@ DOTFILES_NOCTALIA_GENERATED=(
 # also matches a symlink or file of that name and splits an already-synced tree
 # (new items local, old ones synced). So .venv and .worktrees stay out, because
 # work-link's links must reach the peer, and so do generic names such as build
-# and dist. setup.sh appends the rules a host's file lacks.
+# and dist. A root-relative rule names one project's cache, added only once that
+# tree no longer syncs. setup.sh appends the rules a host's file lacks.
 DOTFILES_DROPBOX_RULES=(
     "**/.git/index*"
     "**/.git/sharedindex*"
@@ -31,6 +32,7 @@ DOTFILES_DROPBOX_RULES=(
     "**/.mypy_cache/"
     "**/.uv-cache/"
     "**/.snakemake/"
+    "/obs/.cache/"
 )
 
 # Per-machine state that applications write into this tree through the same

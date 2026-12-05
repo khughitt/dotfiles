@@ -57,6 +57,12 @@ items already there keep syncing and new items stay local. Therefore:
 The timer still marks matching directories that existed before the rules
 reached a host.
 
+One path-scoped rule is declared: `/obs/.cache/`, the decoders that `obs`
+extracts from local Git objects. Each host builds its own copy with
+`just setup` in that checkout. A cache that is cheap to rebuild needs no
+two-host pause: delete the synced tree, wait until the other host has removed
+it, apply the rule on both hosts, then rebuild.
+
 ## Existing checkouts
 
 Do this with both hosts available. Hold Git writers on both hosts until the

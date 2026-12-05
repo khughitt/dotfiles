@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GIT_RULES = "**/.git/index*\n**/.git/sharedindex*\n**/.git/next-index-*\n"
 DIR_RULES = (
     "**/node_modules/\n**/__pycache__/\n**/.pytest_cache/\n**/.ruff_cache/\n"
-    "**/.mypy_cache/\n**/.uv-cache/\n**/.snakemake/\n"
+    "**/.mypy_cache/\n**/.uv-cache/\n**/.snakemake/\n/obs/.cache/\n"
 )
 
 
