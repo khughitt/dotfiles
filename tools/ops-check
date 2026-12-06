@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ops-check version 24
+# ops-check version 25
 """Hygiene checks shared by every project: `ops-check` from anywhere inside a repository.
 
 Vendored from ops bin/ops-check as tools/ops-check and run first in a project's check
@@ -28,6 +28,8 @@ exits 2 when it cannot run at all.
   conftest.py, *.config.js, *.config.mjs, *.config.cjs, *.config.ts. A repository declares
   exceptions in its root `.ops-check.toml` under `root_sources_allowed`; an entry naming
   a path not tracked at the repository root is a finding.
+- Template adoption: replace the literal check_code_cmd placeholder in the root justfile
+  with the project's format, lint, and type checks.
 - Machine layout: no tracked file may carry this machine's layout — the home directory,
   the hostname, `WORK_ROOT`, a registered checkout or its parent directory (the sync root),
   or a value listed under `banned` in `$XDG_CONFIG_HOME/ops/ops-check.toml` (a tracker
@@ -105,6 +107,18 @@ JUST_NAME = r"[A-Za-z_][\w-]*"
 JUST_CHECK_HEADER = re.compile(rf"@?({JUST_NAME})\s*:\s*({JUST_NAME}(?:\s+{JUST_NAME})*)?\s*")
 JUST_ASSIGNMENT = re.compile(rf"({JUST_NAME})\s*:=\s*(.*)")
 QUOTED_WORD = r"""'[^']*'|"(?:[^"\\]|\\.)*["]"""
+# Consume recipe bodies, comments and quoted text whole so only a top-level
+# assignment can match the placeholder alternative.
+JUST_PLACEHOLDER_TOKENS = re.compile(
+    r"""^(?P<placeholder>check_code_cmd[ \t]*:=[ \t]*(?P<quote>["'])"""
+    r"""<format && lint && typecheck>(?P=quote)[ \t]*(?:#[^\n]*)?)$"""
+    rf"""|^@?{JUST_NAME}(?:{QUOTED_WORD}|[^:'"#\n])*:(?!=)[^\n]*"""
+    r"(?:\n[ \t][^\n]*|\n(?=\n))+"
+    r"|#[^\n]*"
+    r"|(?P<raw>'''|'|```|`).*?(?P=raw)"
+    r'|(?P<cooked>"""|")(?:\\.|(?!(?P=cooked))[^\\])*(?P=cooked)',
+    re.MULTILINE | re.DOTALL,
+)
 JUST_TERM = re.compile(rf"{QUOTED_WORD}|{JUST_NAME}")
 JUST_INTERPOLATION = re.compile(rf"\{{\{{\s*({JUST_NAME})\s*\}}\}}")
 SHELL_BOUNDARY = re.compile(rf"{QUOTED_WORD}|\\.|&&|[;&|<>()\x60$#\r\n]")
@@ -702,7 +716,25 @@ def has_typecheck(source, manifest):
     return False
 
 
-def typecheck_findings(root, files):
+def justfile_findings(root, files):
+    """Check the root justfile for an unfinished template and JS/TS gate wiring."""
+    path = justfile_path(root)
+    name = path.name if path is not None else "justfile"
+    try:
+        source = path.read_text(encoding="utf-8") if path is not None else ""
+    except (OSError, ValueError) as error:
+        yield name, 0, f"cannot check type-check wiring or template placeholders: {error}"
+        return
+
+    for token in JUST_PLACEHOLDER_TOKENS.finditer(source):
+        if token["placeholder"]:
+            number = source.count("\n", 0, token.start()) + 1
+            yield name, number, "replace the check_code_cmd template placeholder with your project's code checks"
+
+    yield from typecheck_findings(root, files, name, source)
+
+
+def typecheck_findings(root, files, justfile, source):
     """Require recognized type-check wiring for repositories with tracked JS or TS."""
     if "package.json" not in files or not any(
         path.endswith(TYPECHECK_SUFFIXES)
@@ -719,16 +751,9 @@ def typecheck_findings(root, files):
     if not isinstance(manifest, dict):
         yield "package.json", 0, "cannot check type-check wiring: expected a JSON object"
         return
-    justfile = justfile_path(root)
-    if justfile is not None:
-        try:
-            recipes = justfile.read_text(encoding="utf-8")
-        except (OSError, ValueError) as error:
-            yield justfile.name, 0, f"cannot check type-check wiring: {error}"
-            return
-        if has_typecheck(recipes, manifest):
-            return
-    yield (justfile.name if justfile is not None else "justfile"), 0, (
+    if has_typecheck(source, manifest):
+        return
+    yield justfile, 0, (
         "tracked JavaScript or TypeScript requires a type checker in just check; "
         "wire npx --no-install tsc --noEmit (bunx --no-install for Bun) or "
         "npm run typecheck into the check recipe (check_code_cmd in the split template)"
@@ -836,7 +861,7 @@ def findings(root, projects, values, explicit_banned):
             yield path, 0, "agent scratch under .agents/ is tracked"
     yield from layout_findings(root, files, values, explicit_banned)
     yield from root_source_findings(root, files)
-    yield from typecheck_findings(root, files)
+    yield from justfile_findings(root, files)
     yield from adopted_findings(root, set(files), projects)
 
 
