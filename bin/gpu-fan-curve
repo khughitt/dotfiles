@@ -1,179 +1,447 @@
-#!/usr/bin/env bash
-# Fan curve with a floor for an NVIDIA GPU under Wayland.
-#
-# Why this exists: the card's zero-RPM mode stops the fans below ~49 C, which is
-# exactly where this desktop idles. The controller then start/stops the fans
-# every ~10s without ever moving the temperature. A floor keeps them turning
-# steadily instead.
-#
-# nvfancontrol cannot be used here: it drives XNVCtrl, which needs a real NVIDIA
-# X screen. Xwayland does not provide one. nvidia-settings talks to the driver
-# over the Wayland session instead, which is why this needs WAYLAND_DISPLAY and
-# XDG_RUNTIME_DIR rather than DISPLAY.
-#
-# Measured on this card: 30% -> fans do not spin at all. 40% -> marginal, right
-# at the stall edge. 50/60/70% -> balanced and linear at ~42 RPM per point.
-# Hence a floor of 45%, comfortably clear of the stall edge and ~620 RPM.
+#!/usr/bin/python3 -I
+"""NVIDIA GPU fan curve daemon with a floor, driven directly through NVML.
 
-set -uo pipefail
+Why this exists: the card's zero-RPM mode stops the fans below ~49 C, which is
+where the desktop idles. The card's controller then start/stops the fans every
+~10 s without moving temperature. A 45% floor keeps them turning steadily.
 
-DESKTOP_UID=${DESKTOP_UID:-1000}
-POLL=${POLL:-4}            # seconds between samples
-HYST=${HYST:-3}            # only re-issue when the target moves this much
-MAXTEMP=${MAXTEMP:-88}     # above this, hand control back to the card
-VERIFY=${VERIFY:-60}       # seconds between re-asserting control and speed
+Using NVML directly (ctypes on libnvidia-ml.so.1) requires no display server,
+no Wayland socket, no nvidia-smi text parsing, and no root GTK client touching
+the user's XDG_RUNTIME_DIR or dconf files. It also lets MAXTEMP handback and
+--revert work in TTY sessions.
 
-# Overridable so the test suite can point at a throwaway runtime dir instead of
-# needing a live desktop session.
-RUNTIME_ROOT=${RUNTIME_ROOT:-/run/user/${DESKTOP_UID}}
+Measured on the reference card: 30% -> fans do not spin; 40% -> marginal at
+the stall edge; 50/60/70% -> linear at ~42 RPM per point. 45% stays clear of
+the stall edge at ~620 RPM.
 
-# Curve as ascending "tempC:fanPct" points; linear interpolation between them.
-CURVE=(0:45 55:45 65:55 75:70 85:100)
+Failure policy:
+- NVML initialization failure (e.g. driver/library version mismatch) is logged
+  once per distinct error as a read failure (never parsed as a temperature),
+  leaves fans on card control, and retries every ERROR_BACKOFF seconds.
+- Temperature or fan read/write failure while open is logged, reverts every fan
+  to automatic control on a best-effort basis, closes the NVML handle so the
+  next attempt re-initializes cleanly, and retries after ERROR_BACKOFF seconds.
+- Temperature >= MAXTEMP hands every fan back to automatic control once per
+  overtemp episode and re-engages manual control once temperature drops below
+  MAXTEMP.
+"""
 
-log() { printf '%s %s\n' "$(date -Is)" "$*"; }
+from dataclasses import dataclass
+from datetime import datetime
+import ctypes
+import math
+import os
+import select
+import signal
+import sys
+import time
 
-# --- session discovery ----------------------------------------------------
-# The wayland socket name is not stable across sessions (wayland-0/1/2...), so
-# discover it rather than hardcoding.
-find_session() {
-    local rt="$RUNTIME_ROOT" sock
-    [ -d "$rt" ] || return 1
-    for sock in "$rt"/wayland-[0-9]*; do
-        [ -S "$sock" ] || continue
-        case "$sock" in *.lock) continue;; esac
-        export XDG_RUNTIME_DIR="$rt"
-        export WAYLAND_DISPLAY="$(basename "$sock")"
+USAGE = "usage: gpu-fan-curve [--revert]"
+NVML_TEMPERATURE_GPU = 0
+POLICIES = {0: "auto", 1: "manual"}
+
+# Ascending (tempC, fanPct) points; linear integer interpolation between them.
+CURVE = ((0, 45), (55, 45), (65, 55), (75, 70), (85, 100))
+
+
+class NvmlError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Config:
+    poll: float = 4.0
+    hyst: int = 3
+    maxtemp: int = 88
+    verify: float = 60.0
+    error_backoff: float = 15.0
+
+
+def parse_args(argv):
+    match argv:
+        case []:
+            return "run"
+        case ["--revert"]:
+            return "revert"
+    raise ValueError(USAGE)
+
+
+def _parse_positive_float(environ, name, default):
+    raw = environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except ValueError as err:
+        raise ValueError(f"invalid {name}={raw!r}: expected positive number") from err
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"invalid {name}={raw!r}: expected positive finite number")
+    return value
+
+
+def _parse_int(environ, name, default, *, minimum):
+    raw = environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw, 10)
+    except ValueError as err:
+        raise ValueError(f"invalid {name}={raw!r}: expected integer") from err
+    if value < minimum:
+        raise ValueError(f"invalid {name}={raw!r}: must be >= {minimum}")
+    return value
+
+
+def parse_config(environ):
+    return Config(
+        poll=_parse_positive_float(environ, "POLL", 4.0),
+        hyst=_parse_int(environ, "HYST", 3, minimum=0),
+        maxtemp=_parse_int(environ, "MAXTEMP", 88, minimum=1),
+        verify=_parse_positive_float(environ, "VERIFY", 60.0),
+        error_backoff=_parse_positive_float(environ, "ERROR_BACKOFF", 15.0),
+    )
+
+
+def curve_pct(temp):
+    for index, (hi_t, hi_p) in enumerate(CURVE):
+        if temp <= hi_t:
+            if index == 0:
+                return hi_p
+            lo_t, lo_p = CURVE[index - 1]
+            if hi_t == lo_t:
+                return hi_p
+            return lo_p + (temp - lo_t) * (hi_p - lo_p) // (hi_t - lo_t)
+    return CURVE[-1][1]
+
+
+class Nvml:
+    def __init__(self):
+        try:
+            self.lib = ctypes.CDLL("libnvidia-ml.so.1")
+        except OSError as error:
+            raise NvmlError(f"cannot load libnvidia-ml.so.1: {error}") from error
+        self.lib.nvmlErrorString.restype = ctypes.c_char_p
+        self._call("nvmlInit_v2")
+        self.device = ctypes.c_void_p()
+        try:
+            self._call("nvmlDeviceGetHandleByIndex_v2", ctypes.c_uint(0), ctypes.byref(self.device))
+        except NvmlError:
+            self.lib.nvmlShutdown()
+            raise
+
+    def _call(self, name, *args):
+        status = getattr(self.lib, name)(*args)
+        if status != 0:
+            raw = self.lib.nvmlErrorString(status)
+            detail = raw.decode(errors="replace") if raw else f"NVML status {status}"
+            raise NvmlError(f"{name}: {detail}")
+
+    def _uint(self, name, *args):
+        value = ctypes.c_uint()
+        self._call(name, self.device, *args, ctypes.byref(value))
+        return value.value
+
+    def num_fans(self):
+        return self._uint("nvmlDeviceGetNumFans")
+
+    def temperature(self):
+        return self._uint("nvmlDeviceGetTemperature", ctypes.c_uint(NVML_TEMPERATURE_GPU))
+
+    def fan_policy(self, fan):
+        policy = self._uint("nvmlDeviceGetFanControlPolicy_v2", ctypes.c_uint(fan))
+        return POLICIES.get(policy, f"policy {policy}")
+
+    def fan_target(self, fan):
+        return self._uint("nvmlDeviceGetTargetFanSpeed", ctypes.c_uint(fan))
+
+    def set_fan_speed(self, fan, percent):
+        self._call("nvmlDeviceSetFanSpeed_v2", self.device, ctypes.c_uint(fan), ctypes.c_uint(percent))
+
+    def set_fan_auto(self, fan):
+        self._call("nvmlDeviceSetDefaultFanSpeed_v2", self.device, ctypes.c_uint(fan))
+
+    def close(self):
+        self.lib.nvmlShutdown()
+
+
+def set_auto_all(nvml, fans):
+    """Best-effort revert across every fan; raises if any fan fails."""
+    errors = []
+    for fan in fans:
+        try:
+            nvml.set_fan_auto(fan)
+        except NvmlError as error:
+            errors.append(f"fan {fan}: {error}")
+    if errors:
+        raise NvmlError("; ".join(errors))
+
+
+def set_speed_all(nvml, fans, percent):
+    """Set every fan to percent; on any failure hand every fan back to auto."""
+    try:
+        for fan in fans:
+            nvml.set_fan_speed(fan, percent)
+    except NvmlError as error:
+        try:
+            set_auto_all(nvml, fans)
+        except NvmlError as revert_error:
+            raise NvmlError(f"{error}; handing fans back failed: {revert_error}") from error
+        raise NvmlError(f"{error}; handed every fan back to automatic control") from error
+
+
+def default_log(message):
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    print(f"{stamp} {message}", flush=True)
+
+
+def revert_once(open_nvml=Nvml, log=default_log):
+    try:
+        nvml = open_nvml()
+    except NvmlError as error:
+        log(f"could not revert to automatic fan control ({error})")
+        return
+    try:
+        count = nvml.num_fans()
+        if count <= 0:
+            raise NvmlError("GPU 0 reports no fans")
+        set_auto_all(nvml, range(count))
+        log("reverted to automatic fan control")
+    except NvmlError as error:
+        log(f"could not revert to automatic fan control ({error})")
+    finally:
+        nvml.close()
+
+
+class Daemon:
+    def __init__(self, config, *, open_nvml=Nvml, clock=time.monotonic, log=default_log):
+        self.config = config
+        self.open_nvml = open_nvml
+        self.clock = clock
+        self.log = log
+        self.nvml = None
+        self.fans = ()
+        self.have_control = False
+        self.last_set = None
+        self.last_verify = 0.0
+        self.in_overtemp = False
+        self.last_error = None
+
+    def _log_error_once(self, message):
+        if message != self.last_error:
+            self.log(message)
+            self.last_error = message
+
+    def _reset_session(self, *, attempt_revert):
+        if self.nvml is not None:
+            if attempt_revert and self.fans:
+                try:
+                    set_auto_all(self.nvml, self.fans)
+                except NvmlError as error:
+                    self.log(f"could not revert to automatic fan control ({error})")
+            try:
+                self.nvml.close()
+            except NvmlError:
+                pass
+        self.nvml = None
+        self.fans = ()
+        self.have_control = False
+        self.last_set = None
+        self.in_overtemp = False
+
+    def _ensure_nvml(self):
+        if self.nvml is not None:
+            return True
+        opened = None
+        try:
+            opened = self.open_nvml()
+            count = opened.num_fans()
+            if count <= 0:
+                raise NvmlError("GPU 0 reports no fans")
+        except NvmlError as error:
+            if opened is not None:
+                try:
+                    opened.close()
+                except NvmlError:
+                    pass
+            self._log_error_once(
+                f"NVML read failure ({error}); fans remain on card control; "
+                f"retrying every {self.config.error_backoff:g}s"
+            )
+            return False
+        self.nvml = opened
+        self.fans = range(count)
+        return True
+
+    def _mark_healthy(self):
+        if self.last_error is not None:
+            self.log("NVML recovered")
+            self.last_error = None
+
+    def step(self):
+        """Run one poll cycle and return the number of seconds to wait next."""
+        if not self._ensure_nvml():
+            return self.config.error_backoff
+
+        try:
+            temp = self.nvml.temperature()
+        except NvmlError as error:
+            self._log_error_once(f"temperature read failed ({error}); handing back to automatic control")
+            self._reset_session(attempt_revert=True)
+            return self.config.error_backoff
+
+        if temp >= self.config.maxtemp:
+            if self.have_control or not self.in_overtemp:
+                self.log(f"temp {temp}C >= {self.config.maxtemp}C; handing back to automatic control")
+                try:
+                    set_auto_all(self.nvml, self.fans)
+                except NvmlError as error:
+                    self._log_error_once(f"failed to hand back to automatic control ({error})")
+                    self._reset_session(attempt_revert=False)
+                    return self.config.error_backoff
+                self.have_control = False
+                self.last_set = None
+                self.in_overtemp = True
+            self._mark_healthy()
+            return self.config.poll
+
+        self.in_overtemp = False
+        force_reissue = False
+
+        # Nothing notifies us when the card resets to automatic control (driver
+        # reinit, external gpu-ctl, or GPU reset). Re-query policy and target
+        # periodically and refresh the commanded speed.
+        if self.have_control and (self.clock() - self.last_verify >= self.config.verify):
+            self.last_verify = self.clock()
+            try:
+                policies = [self.nvml.fan_policy(fan) for fan in self.fans]
+                targets = [self.nvml.fan_target(fan) for fan in self.fans]
+            except NvmlError as error:
+                self._log_error_once(f"fan state read failed ({error}); handing back to automatic control")
+                self._reset_session(attempt_revert=True)
+                return self.config.error_backoff
+            if any(policy != "manual" for policy in policies):
+                self.log("fan control was reset externally; re-engaging")
+                self.have_control = False
+                self.last_set = None
+            else:
+                if any(target != self.last_set for target in targets):
+                    self.log(f"fan target drifted ({targets}); re-issuing {self.last_set}%")
+                force_reissue = True
+
+        want = curve_pct(temp)
+        changed = self.last_set is None or abs(want - self.last_set) >= self.config.hyst
+        if (not self.have_control) or force_reissue or changed:
+            try:
+                set_speed_all(self.nvml, self.fans, want)
+            except NvmlError as error:
+                self._log_error_once(
+                    f"fan control failed ({error}); retrying every {self.config.error_backoff:g}s"
+                )
+                self._reset_session(attempt_revert=False)
+                return self.config.error_backoff
+            self._mark_healthy()
+            if not self.have_control:
+                self.have_control = True
+                self.last_verify = self.clock()
+                self.log("manual control engaged")
+            if changed:
+                self.log(f"temp {temp}C -> fan {want}%")
+            self.last_set = want
+        else:
+            self._mark_healthy()
+
+        return self.config.poll
+
+    def shutdown(self):
+        if self.nvml is not None:
+            if self.fans:
+                try:
+                    set_auto_all(self.nvml, self.fans)
+                    self.log("reverted to automatic fan control")
+                except NvmlError as error:
+                    self.log(f"could not revert to automatic fan control ({error})")
+            try:
+                self.nvml.close()
+            except NvmlError:
+                pass
+        self.nvml = None
+        self.fans = ()
+        self.have_control = False
+        self.last_set = None
+        self.in_overtemp = False
+
+
+def run_daemon(config, *, open_nvml=Nvml, clock=time.monotonic, log=default_log):
+    curve_text = " ".join(f"{t}:{p}" for t, p in CURVE)
+    log(
+        f"starting: floor={CURVE[0][1]}% poll={config.poll:g}s verify={config.verify:g}s "
+        f"maxtemp={config.maxtemp}C backoff={config.error_backoff:g}s curve={curve_text}"
+    )
+
+    stop_requested = False
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(read_fd, False)
+    os.set_blocking(write_fd, False)
+    prev_wakeup = signal.set_wakeup_fd(write_fd, warn_on_full_buffer=False)
+
+    def handle_stop(_signum, _frame):
+        nonlocal stop_requested
+        stop_requested = True
+
+    prev_term = signal.signal(signal.SIGTERM, handle_stop)
+    prev_int = signal.signal(signal.SIGINT, handle_stop)
+    daemon = Daemon(config, open_nvml=open_nvml, clock=clock, log=log)
+    try:
+        while not stop_requested:
+            delay = daemon.step()
+            if stop_requested:
+                break
+            deadline = clock() + delay
+            while not stop_requested:
+                remaining = deadline - clock()
+                if remaining <= 0:
+                    break
+                try:
+                    ready, _, _ = select.select([read_fd], [], [], remaining)
+                except InterruptedError:
+                    continue
+                if ready:
+                    try:
+                        os.read(read_fd, 64)
+                    except BlockingIOError:
+                        pass
+    finally:
+        daemon.shutdown()
+        signal.signal(signal.SIGTERM, prev_term)
+        signal.signal(signal.SIGINT, prev_int)
+        signal.set_wakeup_fd(prev_wakeup)
+        os.close(read_fd)
+        os.close(write_fd)
+
+
+def main(argv, *, open_nvml=Nvml, environ=os.environ, log=default_log):
+    try:
+        mode = parse_args(argv)
+        config = parse_config(environ)
+    except ValueError as error:
+        message = str(error)
+        if not message.startswith("usage: "):
+            message = f"gpu-fan-curve: {message}"
+        print(message, file=sys.stderr)
+        return 2
+
+    # libnvidia-ml reads debug variables (__NVML_DBG_FILE) via getenv(); as root
+    # that would write files anywhere. Clearing the environment also guarantees
+    # no inherited XDG_RUNTIME_DIR or WAYLAND_DISPLAY reaches any library call.
+    environ.clear()
+
+    if mode == "revert":
+        revert_once(open_nvml=open_nvml, log=log)
         return 0
-    done
-    return 1
-}
 
-ns() { timeout 10 nvidia-settings "$@" 2>/dev/null; }
+    run_daemon(config, open_nvml=open_nvml, log=log)
+    return 0
 
-gpu_temp() {
-    timeout 10 nvidia-smi --query-gpu=temperature.gpu \
-        --format=csv,noheader,nounits 2>/dev/null | tr -dc '0-9'
-}
 
-set_manual() { ns -a '[gpu:0]/GPUFanControlState=1' >/dev/null; }
-set_auto()   { ns -a '[gpu:0]/GPUFanControlState=0' >/dev/null; }
-
-set_speed() {
-    ns -a "[fan:0]/GPUTargetFanSpeed=$1" -a "[fan:1]/GPUTargetFanSpeed=$1" >/dev/null
-}
-
-# --- curve ----------------------------------------------------------------
-curve_pct() {
-    local t=$1 i lo_t lo_p hi_t hi_p
-    for ((i = 0; i < ${#CURVE[@]}; i++)); do
-        hi_t=${CURVE[i]%%:*}; hi_p=${CURVE[i]##*:}
-        if (( t <= hi_t )); then
-            (( i == 0 )) && { echo "$hi_p"; return; }
-            lo_t=${CURVE[i-1]%%:*}; lo_p=${CURVE[i-1]##*:}
-            (( hi_t == lo_t )) && { echo "$hi_p"; return; }
-            echo $(( lo_p + (t - lo_t) * (hi_p - lo_p) / (hi_t - lo_t) ))
-            return
-        fi
-    done
-    echo "${CURVE[-1]##*:}"
-}
-
-# --- lifecycle ------------------------------------------------------------
-revert() {
-    if find_session; then
-        set_auto
-        log "reverted to automatic fan control"
-    else
-        log "no session; cannot revert (card resets to auto on driver reinit)"
-    fi
-}
-
-# Sourcing this file (the test suite does, to exercise curve_pct) must not
-# start the daemon.
-(return 0 2>/dev/null) && return 0
-
-if [ "${1:-}" = "--revert" ]; then
-    revert
-    exit 0
-fi
-
-trap 'revert; exit 0' EXIT INT TERM
-
-log "starting: floor=${CURVE[0]##*:}% poll=${POLL}s verify=${VERIFY}s curve=${CURVE[*]}"
-
-last_set=-100
-have_control=0
-waiting_logged=0
-last_verify=0
-force_reissue=0
-
-while :; do
-    if ! find_session; then
-        (( have_control )) && { have_control=0; last_set=-100; }
-        # Log this once per wait episode, not every 15s forever.
-        (( waiting_logged )) || log "waiting for a Wayland session on ${RUNTIME_ROOT}"
-        waiting_logged=1
-        sleep 15
-        continue
-    fi
-    (( waiting_logged )) && { log "session found: $WAYLAND_DISPLAY"; waiting_logged=0; }
-
-    temp=$(gpu_temp)
-    if [ -z "$temp" ]; then
-        log "could not read GPU temperature; handing back to automatic control"
-        set_auto; have_control=0; last_set=-100
-        sleep 15
-        continue
-    fi
-
-    if (( temp >= MAXTEMP )); then
-        log "temp ${temp}C >= ${MAXTEMP}C; handing back to automatic control"
-        set_auto; have_control=0; last_set=-100
-        sleep "$POLL"
-        continue
-    fi
-
-    # Nothing notifies us when the card is reset to automatic control -- a
-    # driver reinit, an external nvidia-settings, or a GPU reset after a fault
-    # all do it silently. Since the target percentage does not move at a steady
-    # idle temperature, a daemon that only commands on change would never
-    # notice and the fans would sit on the card's zero-RPM curve for days. So
-    # ask the card periodically rather than trusting our own bookkeeping.
-    if (( have_control && SECONDS - last_verify >= VERIFY )); then
-        last_verify=$SECONDS
-        if [ "$(ns -q '[gpu:0]/GPUFanControlState' -t)" != "1" ]; then
-            log "fan control was reset externally; re-engaging"
-            have_control=0
-            last_set=-100
-        else
-            # Control is intact, but the speed itself could have been reset
-            # without us. Re-issuing it is cheap insurance.
-            force_reissue=1
-        fi
-    fi
-
-    if (( ! have_control )); then
-        set_manual
-        if [ "$(ns -q '[gpu:0]/GPUFanControlState' -t)" != "1" ]; then
-            log "could not engage manual control (need root?); retrying"
-            sleep 15
-            continue
-        fi
-        have_control=1
-        last_verify=$SECONDS
-        log "manual control engaged"
-    fi
-
-    want=$(curve_pct "$temp")
-    diff=$(( want > last_set ? want - last_set : last_set - want ))
-    if (( diff >= HYST || force_reissue )); then
-        set_speed "$want"
-        # Only log a real change; the periodic refresh would otherwise fill the
-        # journal with identical lines forever.
-        (( diff >= HYST )) && log "temp ${temp}C -> fan ${want}%"
-        last_set=$want
-        force_reissue=0
-    fi
-
-    sleep "$POLL"
-done
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
