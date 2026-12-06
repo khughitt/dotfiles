@@ -4,11 +4,11 @@ Documentation=file:///usr/local/bin/gpu-fan-curve
 # Deliberately NO "After=graphical.target". Combined with WantedBy=multi-user
 # below that forms an ordering cycle (graphical.target is itself After=
 # multi-user.target), and systemd resolves it by silently DELETING this job --
-# the service is left enabled but never starts. The daemon waits for a Wayland
-# session on its own, so no ordering dependency is needed.
+# the service is left enabled but never starts. The daemon drives NVML directly
+# and needs no display or Wayland session, so no graphical ordering is needed.
 #
-# The daemon's wait loop means a restart cycle before login is expected and
-# harmless -- keep it from being rate-limited into failure.
+# Keep early-boot or driver-mismatch restarts from being rate-limited into
+# failure.
 # NOTE: this key lives in [Unit], not [Service]; systemd silently ignores it
 # in [Service] and falls back to the 5-starts-per-10s default.
 StartLimitIntervalSec=0
