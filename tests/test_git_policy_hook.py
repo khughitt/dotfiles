@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-EVENTS = ("pre-commit", "commit-msg", "pre-push")
+EVENTS = ("pre-commit", "prepare-commit-msg", "commit-msg", "pre-push")
 
 
 @pytest.fixture
@@ -106,3 +106,24 @@ def test_missing_ops_policy_fails_closed(policy_hook, event):
     result = git("hook", "run", event)
     assert result.returncode != 0
     assert not calls.exists()
+
+
+def test_prepare_message_route_runs_alongside_repository_hook(policy_hook):
+    git, env, calls, install_stub, commands, _ = policy_hook
+    repo = Path(git("rev-parse", "--show-toplevel").stdout.strip())
+    hooks = repo / "hooks"
+    install_stub(hooks, "prepare-commit-msg", 'printf "repository-hook\\n" >> "$HOOK_CALLS"\n')
+    assert git("config", "core.hooksPath", str(hooks)).returncode == 0
+    install_stub(commands, "ops-policy", 'printf "%s\\n" "$1" >> "$HOOK_CALLS"\nexit "$HOOK_STATUS"\n')
+    shown = git("hook", "list", "prepare-commit-msg")
+    assert shown.returncode == 0, shown.stderr
+    assert "ops-policy-prepare-commit-msg" in shown.stdout
+    assert "prepare-commit-msg" in shown.stdout
+    committed = git("commit", "--no-verify", "--allow-empty", "-qm", "fixture: allowed")
+    assert committed.returncode == 0, committed.stderr
+    assert set(calls.read_text().splitlines()) == {"prepare-commit-msg", "repository-hook"}
+    old_head = git("rev-parse", "HEAD").stdout
+    env["HOOK_STATUS"] = "1"
+    refused = git("commit", "--no-verify", "--allow-empty", "-qm", "fixture: refused")
+    assert refused.returncode != 0
+    assert git("rev-parse", "HEAD").stdout == old_head

@@ -101,6 +101,24 @@ def test_disabled_route_preserves_native_codex_defaults(shell):
     assert data["scoped"] is None
 
 
+def test_enrolled_agent_checks_workspace_before_budget_or_launch(shell):
+    run, home, budget = shell
+    directory = home / ".config/tasks"
+    directory.mkdir(parents=True)
+    (directory / "records-route.enrolled").write_text("1\n")
+    helper = budget.with_name("ops-policy")
+    helper.write_text(
+        '#!/bin/sh\n[ "$1" = route-session ] && [ "$3" = codex ] || exit 9\n'
+        '[ "$4" = -C ] && [ "$5" = "moved checkout" ] || exit 10\n'
+        'echo "Records are on Titan. Start the project session there." >&2\nexit 1\n'
+    )
+    helper.chmod(0o755)
+    result = run("codex", "-C", "moved checkout", setting="0")
+    assert result.returncode == 1
+    assert "Records are on Titan" in result.stderr
+    assert not result.stdout
+
+
 def test_enabled_failure_and_invalid_setting_never_launch_native(shell):
     run, _, budget = shell
     budget.write_text("#!/bin/sh\nexit 11\n")

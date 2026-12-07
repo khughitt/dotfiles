@@ -7,6 +7,7 @@ project_registry = "tasks"
 
 [links]
 "~/.local/bin/gh" = "ops:bin/gh"
+"~/.local/bin/git" = "bin/git"
 "~/.local/bin/ops-policy" = "ops:bin/ops-policy"
 "~/bin/24bitcolors" = "bin/24bitcolors"
 "~/bin/256colors" = "bin/256colors"
