@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tt version 15
+# tt version 16
 """Timing wrapper and its reports.
 
     tt <target> -- <command> [args...]
@@ -8,6 +8,7 @@
     tt latency check    [--project PREFIX] [--json]
     tt latency escalate [--project PREFIX] [--dry-run] [--json]
     tt latency verify   TASK --after TIMESTAMP [--dry-run] [--json]
+    tt link-siblings [--dir DIR] [--json] SPEC [SPEC...]
 
 The wrapper runs the command with stdin, stdout, and stderr passed through, and appends
 one JSON line describing the run to the log. `harvest` moves checkouts' fallback logs
@@ -2135,13 +2136,200 @@ def latency_main(argv, env, out=sys.stdout, err=sys.stderr, now=None, host=None,
         err.write(f"tt latency: {error}\n")
         return 2
 
+# ---- tt link-siblings: layout-independent sibling checkout links -----------------------
+
+
+class SiblingError(Exception):
+    """A sibling checkout could not be resolved or linked safely."""
+
+
+def _parse_sibling_specs(raw_specs):
+    """Parse `<prefix>` or `<name>=<prefix>` specs into [(name, prefix)], rejecting invalid or duplicate names."""
+    parsed = []
+    seen = set()
+    for raw in raw_specs:
+        if "=" in raw:
+            name, prefix = raw.split("=", 1)
+        else:
+            name = prefix = raw
+        if not name or name in (".", "..") or any(ch in name for ch in ("/", "\\", "\0")) or any(ch.isspace() for ch in name):
+            raise ValueError(f"invalid sibling link name in {raw!r}")
+        if not prefix or any(ch in prefix for ch in ("/", "\\", "\0")) or any(ch.isspace() for ch in prefix):
+            raise ValueError(f"invalid sibling project prefix in {raw!r}")
+        if name in seen:
+            raise ValueError(f"duplicate sibling link name {name!r}")
+        seen.add(name)
+        parsed.append((name, prefix))
+    return parsed
+
+
+def _is_linked_worktree(cwd):
+    """Whether cwd is inside a linked git worktree rather than the main checkout."""
+    git_dir = _git(cwd, "rev-parse", "--path-format=absolute", "--git-dir")
+    common = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if git_dir is None or common is None:
+        return False
+    return pathlib.Path(git_dir).resolve() != pathlib.Path(common).resolve()
+
+
+def _resolve_via_tasks(specs, env):
+    """Resolve every requested project prefix through `tasks resolve --json`."""
+    binary = shutil.which("tasks", path=env.get("PATH") or "")
+    if binary is None:
+        raise SiblingError("cannot resolve siblings with a local registry: tasks is not on PATH")
+    prefixes = list(dict.fromkeys(prefix for _, prefix in specs))
+    try:
+        result = subprocess.run([binary, "resolve", *prefixes, "--json"], capture_output=True,
+                                text=True, env=dict(env), timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SiblingError(f"tasks resolve failed: {error}") from error
+    try:
+        answer = json.loads(result.stdout if result.returncode == 0 else result.stderr)
+        if not isinstance(answer, dict):
+            raise ValueError("expected a JSON object")
+        if result.returncode != 0 or "error" in answer:
+            envelope = answer.get("error")
+            detail = (f"{envelope.get('kind', 'unknown')}: {envelope.get('detail', '')}"
+                      if isinstance(envelope, dict) else f"exit {result.returncode}")
+            raise SiblingError(f"tasks resolve failed: {detail}")
+        rows = answer["results"]
+        if not isinstance(rows, list) or len(rows) != len(prefixes):
+            raise ValueError("unexpected results length")
+    except (ValueError, KeyError, TypeError) as error:
+        raise SiblingError(f"cannot read tasks resolve output: {error}") from error
+    by_prefix = {}
+    for prefix, row in zip(prefixes, rows):
+        if not isinstance(row, dict) or row.get("input") not in (None, prefix):
+            raise SiblingError(f"cannot read tasks resolve entry for {prefix}")
+        status = row.get("status")
+        if status != "resolved":
+            detail = row.get("detail")
+            suffix = f" ({detail})" if detail else ""
+            raise SiblingError(f"{prefix}: cannot resolve sibling ({status}{suffix})")
+        entry = row.get("entry") if isinstance(row.get("entry"), dict) else {}
+        raw = entry.get("checkout") or row.get("root")
+        if not isinstance(raw, str) or not raw:
+            raise SiblingError(f"{prefix}: tasks resolve returned no checkout path")
+        target = pathlib.Path(raw)
+        if not target.is_dir():
+            raise SiblingError(f"{prefix}: resolved checkout {target} does not exist")
+        by_prefix[prefix] = target.resolve()
+    return [(name, prefix, by_prefix[prefix]) for name, prefix in specs]
+
+
+def _resolve_beside_checkout(specs, cwd):
+    """Fallback only when no local tasks registry exists (CI and anonymous clones)."""
+    base = (main_checkout(cwd) or repo_root(cwd) or cwd).resolve()
+    parent = base.parent
+    resolved = []
+    for name, prefix in specs:
+        candidate = parent / name
+        if not candidate.is_dir():
+            raise SiblingError(
+                f"{name}: sibling checkout not found at {candidate}; "
+                f"register {prefix} in tasks or clone {name} beside {base}")
+        resolved.append((name, prefix, candidate.resolve()))
+    return resolved
+
+
+def _sibling_link_text(link_dir, target, in_worktree):
+    """Relative symlink text in a main checkout on the same filesystem, else absolute."""
+    if not in_worktree:
+        try:
+            if link_dir.stat().st_dev == target.stat().st_dev:
+                common = os.path.commonpath([str(link_dir), str(target)])
+                if common != os.sep:
+                    return os.path.relpath(str(target), str(link_dir))
+        except (OSError, ValueError):
+            pass
+    return str(target)
+
+
+def link_siblings(specs, cwd, env, directory=None):
+    """Create or update in-tree symlinks to sibling checkouts resolved via tasks."""
+    parsed = _parse_sibling_specs(specs)
+    if directory is None:
+        link_dir = (repo_root(cwd) or cwd) / ".siblings"
+    else:
+        path = pathlib.Path(directory)
+        link_dir = path if path.is_absolute() else cwd / path
+    if os.path.lexists(link_dir) and (link_dir.is_symlink() or not link_dir.is_dir()):
+        raise SiblingError(f"{link_dir} exists and is not a directory")
+    try:
+        has_registry = registry_present(env)
+    except ValueError as error:
+        raise SiblingError(str(error)) from error
+    if has_registry:
+        source = "registry"
+        resolved = _resolve_via_tasks(parsed, env)
+    else:
+        source = "beside-checkout"
+        resolved = _resolve_beside_checkout(parsed, cwd)
+    for name, _, _ in resolved:
+        link_path = link_dir / name
+        if os.path.lexists(link_path) and not link_path.is_symlink():
+            raise SiblingError(f"{link_path} exists and is not a symlink")
+    link_dir.mkdir(parents=True, exist_ok=True)
+    resolved_dir = link_dir.resolve()
+    in_worktree = _is_linked_worktree(cwd)
+    entries = []
+    for name, prefix, target in resolved:
+        link_path = link_dir / name
+        link_text = _sibling_link_text(resolved_dir, target, in_worktree)
+        if link_path.is_symlink() and os.readlink(link_path) == link_text:
+            action = "unchanged"
+        else:
+            action = "updated" if link_path.is_symlink() else "created"
+            tmp = link_dir / f".{name}.tmp-{os.getpid()}-{os.urandom(4).hex()}"
+            try:
+                os.symlink(link_text, tmp)
+                os.replace(tmp, link_path)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    tmp.unlink()
+                raise
+        entries.append({"name": name, "prefix": prefix, "target": str(target), "link": link_text, "action": action})
+    return {"dir": str(resolved_dir), "source": source, "links": entries}
+
+
+def link_siblings_main(argv, env, cwd=None, out=sys.stdout, err=sys.stderr):
+    parser = argparse.ArgumentParser(prog="tt link-siblings")
+    parser.add_argument("--dir", metavar="DIR", help="link directory (default: .siblings at the repository root)")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("specs", nargs="+", metavar="SPEC",
+                        help="sibling project prefix, or <name>=<prefix>")
+    try:
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            args = parser.parse_args(argv)
+    except SystemExit as stop:
+        return 2 if stop.code else 0
+    cwd = pathlib.Path.cwd() if cwd is None else pathlib.Path(cwd)
+    try:
+        result = link_siblings(args.specs, cwd, env, directory=args.dir)
+    except ValueError as error:
+        err.write(f"tt link-siblings: {error}\n")
+        return 2
+    except SiblingError as error:
+        err.write(f"tt link-siblings: {error}\n")
+        return 1
+    if args.json:
+        out.write(json.dumps(result, indent=2) + "\n")
+    return 0
+
+
 # The commands beside the wrapper. A word here is a command only when "--" does not
 # follow it, so `tt report -- <command>` still times a target named report.
-COMMANDS = {"harvest": harvest_main, "report": report_main, "latency": latency_main}
+COMMANDS = {
+    "harvest": harvest_main,
+    "report": report_main,
+    "latency": latency_main,
+    "link-siblings": link_siblings_main,
+}
 USAGE = """usage: tt <target> -- <command> [args...]
        tt harvest [--json]
        tt report [--since WHEN] [--until WHEN] [--project PREFIX] [--all] [--json]
        tt latency {check,escalate,verify} ...
+       tt link-siblings [--dir DIR] [--json] SPEC [SPEC...]
 """
 
 
@@ -2150,6 +2338,8 @@ def cli(argv, env, cwd):
         sys.stdout.write(USAGE)
         return 0
     if argv and argv[0] in COMMANDS and argv[1:2] != ["--"]:
+        if argv[0] == "link-siblings":
+            return link_siblings_main(argv[1:], env, cwd=cwd)
         return COMMANDS[argv[0]](argv[1:], env)
     if len(argv) < 3 or argv[1] != "--":
         sys.stderr.write(USAGE)
