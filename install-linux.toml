@@ -28,3 +28,5 @@ include = [
 "$XDG_CONFIG_HOME/systemd/user/git-index-retention.timer" = "hostkit:systemd/user/git-index-retention.timer"
 "$XDG_CONFIG_HOME/systemd/user/git-index-health.service" = "hostkit:systemd/user/git-index-health.service"
 "$XDG_CONFIG_HOME/systemd/user/git-index-health.timer" = "hostkit:systemd/user/git-index-health.timer"
+"$XDG_CONFIG_HOME/systemd/user/records-publish.service" = "systemd/user/records-publish.service"
+"$XDG_CONFIG_HOME/systemd/user/records-publish.timer" = "systemd/user/records-publish.timer"

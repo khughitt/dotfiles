@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish committed task records to the private origin
+ConditionHost=titan
+
+[Service]
+Type=oneshot
+Environment="PATH=/usr/bin:/bin:%h/.cargo/bin:%h/.local/bin:%h/bin"
+ExecStart=%h/.cargo/bin/tasks records push --config %E/tasks/records-push.toml
+TimeoutStartSec=6min
+TimeoutStopSec=15s
+KillMode=control-group
