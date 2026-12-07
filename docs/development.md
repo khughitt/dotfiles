@@ -11,11 +11,13 @@ before starting a harness or invoking commit-producing Git commands. The global
 hooks. Enroll only after the Tasks and Ops policy commands on PATH, the managed
 Git path, and the host-local descriptor have been verified together.
 
-For the enrolled client, stage `bin/tasks-records-route` as `tasks` ahead of
-the reviewed executable in `~/.cargo/bin`. The existing test wrappers receive
-a failure even if that executable disappears. Include the local launcher's
-PATH position, executable identity and rollback preimage in the deployment
-check. Install it only as part of the authorized records cutover.
+For the enrolled client, stage `bin/git` as the managed `git` and
+`bin/tasks-records-route` as `tasks` ahead of the reviewed executable in
+`~/.cargo/bin`. The existing test wrappers receive a failure even if that
+executable disappears. Include both launchers' PATH positions, executable
+identities and rollback preimages in the deployment check. Install them only
+as part of the authorized records cutover. The authority uses its normal Git
+executable and Tasks fences the retired records roots.
 [Host setup](setup.md) covers installation; [desktop themes](desktop-themes.md)
 covers the palette contract. Development commands do not authorize live setup.
 
