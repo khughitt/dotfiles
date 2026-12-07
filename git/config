@@ -43,9 +43,19 @@
 [credential "https://gist.github.com"]
 	helper = 
 	helper = !/usr/bin/gh auth git-credential
-# git matches gitdir against the canonical path, so a ~/d/ pattern never
-# matches through the ~/d symlink; the leading **/ is layout-neutral.
-[includeIf "gitdir:**/cainex/"]
+# The work identity follows the repository's remotes, not its place on disk, so
+# moving a checkout never switches identity: the work SSH host alias, then the
+# work organisation and user in scp-style and URL form. A work repository with no
+# remote carries its own include (git config --local include.path ~/.gitconfig-cainex).
+[includeIf "hasconfig:remote.*.url:git@github-work:*/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:*:CainexOfficial/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:**/CainexOfficial/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:*:keith-cainex/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:**/keith-cainex/**"]
 	path = ~/.gitconfig-cainex
 # Refuse a commit or merge whose author or committer is not the identity the
 # checkout's profile declares (lore's git-identity-check, which lore's install

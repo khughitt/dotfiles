@@ -11,7 +11,13 @@ and conflict cleanup cannot prevent corruption.
 The `dropbox-ignore` setup phase appends the native rules declared in
 `lib/dotfiles-setup-data.bash` to `~/d/rules.dropboxignore`. It keeps existing
 rules, appends only the lines the file lacks as one block, and adds nothing on
-a repeat run. The Git rules are:
+a repeat run. Every declared rule starts with `**/`, so it holds wherever a
+checkout sits in the tree: a root-anchored rule names a checkout's place and
+stops matching when the checkout moves. The setup data also lists retired
+root-anchored rules that earlier setups and the manual migration wrote; when a
+host's file holds one, setup rewrites the file in place without them, keeping
+every other line, in the same write that appends their replacements. The Git
+rules are:
 
 ```text
 **/.git/index*
@@ -22,9 +28,22 @@ a repeat run. The Git rules are:
 These cover the main index, locks, conflict copies, split indexes and temporary
 partial-commit indexes directly under `.git`. Objects, refs, working files and
 other Git metadata keep syncing. Do not use `**/.git/**/index*`: it also matches
-refs such as `.git/refs/heads/index-feature`. Submodule indexes need exact paths
-added during migration. Worktree admin directories remain managed by
-`work-link`; they are already local.
+refs such as `.git/refs/heads/index-feature`. Worktree admin directories remain
+managed by `work-link`; they are already local.
+
+Submodule indexes live in each module's admin directory under `.git/modules`.
+The setup data declares three rules per module name, for example:
+
+```text
+**/.git/modules/vendor/superpowers/index*
+**/.git/modules/vendor/superpowers/sharedindex*
+**/.git/modules/vendor/superpowers/next-index-*
+```
+
+The module name, not the project's path, anchors them, so they survive a move
+and cover the same module name in any checkout. Never put `**` between a
+module's admin path and its index basename: that could hide its refs too. Adding
+a submodule means adding its three rules to the setup data.
 
 [Dropbox's rules](https://help.dropbox.com/sync/how-to-prevent-files-from-syncing)
 are per-device and apply only to newly created files. The rules file itself
@@ -50,14 +69,15 @@ items already there keep syncing and new items stay local. Therefore:
   the other host.
 - Generic names (`build`, `dist`, `.svelte-kit`) have no rule. They can hold
   tracked content, so the timer marks them only after its Git checks pass.
-- A path-scoped rule such as `/<project>/.envs/` is added only after the
+- A project-scoped rule such as `**/<project>/.envs/` is added only after the
   existing synced tree has been migrated. That migration follows the same
-  two-host procedure as the checkouts below.
+  two-host procedure as the checkouts below. It names the project's directory
+  name, never its place in the tree.
 
 The timer still marks matching directories that existed before the rules
 reached a host.
 
-One path-scoped rule is declared: `/obs/.cache/`, the decoders that `obs`
+One project-scoped rule is declared: `**/obs/.cache/`, the decoders that `obs`
 extracts from local Git objects. Each host builds its own copy with
 `just setup` in that checkout. A cache that is cheap to rebuild needs no
 two-host pause: delete the synced tree, wait until the other host has removed
@@ -77,19 +97,9 @@ leaving the previously synced index in circulation.
    checksum and `git --no-optional-locks status --porcelain` per checkout. Keep
    conflict copies too: they can contain a different staged snapshot. Refuse
    migration while an index lock exists or a Git writer is active.
-3. Inventory submodule admin directories under `.git/modules` on each host.
-   Add three root-relative rules per exact admin path to that host's rules file,
-   ending in `/index*`, `/sharedindex*` and `/next-index-*`. For example:
-
-   ```text
-   /lore/.git/modules/vendor/superpowers/index*
-   /lore/.git/modules/vendor/superpowers/sharedindex*
-   /lore/.git/modules/vendor/superpowers/next-index-*
-   ```
-
-   Repeat this inventory when adding a submodule: setup's defaults cover ordinary
-   `.git` roots only. Never put `**` between a module's admin path and its index
-   basename: that could hide its refs too.
+3. Inventory submodule admin directories under `.git/modules` on each host and
+   check that the setup data declares rules for each module name (see above).
+   Repeat this inventory when adding a submodule.
 4. On each host, run:
 
    ```sh
