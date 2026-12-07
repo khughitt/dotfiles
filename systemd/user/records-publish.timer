@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish committed task records every 30 minutes
+ConditionHost=titan
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=30min
+Unit=records-publish.service
+
+[Install]
+WantedBy=timers.target
