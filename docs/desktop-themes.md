@@ -15,8 +15,9 @@ Noctalia v5 renders [templates.toml](../noctalia/templates.toml) on palette chan
 Built-in entries cover GTK3/4, Qt, niri, Ghostty, kitty and btop; community entries
 cover zathura, bat and yazi. User templates cover fzf, fastfetch, Glow, Neovim,
 Claude, Codex, lsd, ohai and Prism. The registry names each source and output;
-external ohai/Prism inputs remain owned by those projects. Setup links generated
-output out to per-host state rather than committing it.
+Ohai and Prism still own their external inputs. Setup links Prism's input from
+the registered checkout and Ohai's from the checkout selected with `OHAI_ROOT`.
+Generated output lives in per-host state.
 
 The Neovim template writes a candidate JSON palette and invokes the promoter.
 The base defaults to `~/.cache/noctalia`; `NOCTALIA_GLASS_DIR` overrides that

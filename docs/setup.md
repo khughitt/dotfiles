@@ -14,8 +14,9 @@ That mode reports unmet prerequisites with their fixes without installing them.
 Ordinary setup reports preflight findings and continues through selected phases;
 read its final failure summary rather than treating a partial setup as complete.
 
-The installation assumes the owner's sibling checkout layout under `~/d`.
-Shared commands come from ops, hostkit and tasks; the task registry must exist.
+Shared commands come from ops, hostkit and tasks. Register the projects on
+each host so setup can find them independently of checkout layout. The worktree
+scan still defaults to `~/d` and can be set with `WORKTREE_SCAN_ROOT`.
 Graphical setup also needs the installed niri-material build, Noctalia v5 and
 Prism's dependencies and sink requirements. `prism requirements` names missing
 sink capabilities. Familiar and Prism dependencies are checked when their package
@@ -48,8 +49,21 @@ Without `--only`, setup runs its normal sequence. Link declarations in
 [install.toml](../install.toml), [install-linux.toml](../install-linux.toml) and
 [install-graphical.toml](../install-graphical.toml) are applied by `hostkit-links`;
 [setup.sh](../setup.sh) and [lib](../lib/) define phase behavior.
-The common and Linux manifests opt in to the tasks project registry for their
-cross-checkout links. The linked [hostkit configuration](../hostkit/config.toml)
+The common and Linux manifests resolve cross-checkout links through the tasks
+registry. Setup also uses registered roots for Prism's Noctalia input, Familiar's
+desktop and service launchers, and Wali's Zsh helpers. Rerun the affected setup
+phases after updating the registry following a move.
+
+For an unregistered Ohai checkout, pass its absolute path as `OHAI_ROOT` when
+running the graphical or application phase. Setup links it under
+`$XDG_CONFIG_HOME/dotfiles/ohai` for Niri and Noctalia. Pass the new root if
+Ohai moves. Install the `cats` and `lit-walk` commands on `PATH` if you use
+them. Set `CLAUDE_SCIENCE_PLUGIN_DIR` in the private shell configuration if you
+use `clp`. Pass a palette directory to `color_preview` or set
+`COLORMAGE_PALETTE_DIR` to use it without an argument. For private Familiar pins, use a normalized Git `remote:` or a
+unique `project:` basename to keep the same identity across checkout moves.
+
+The linked [hostkit configuration](../hostkit/config.toml)
 enables the host's worktree setup, cleanup and smoke-process rules.
 
 ```sh

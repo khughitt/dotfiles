@@ -133,8 +133,10 @@ for file in "${shell_fragments[@]}"; do
 done
 unset file shell_fragments
 
-# wali's helpers live in their own checkout, reached the way bin/walictl is.
-[[ -r "${HOME}/d/wali/shell/wali.zsh" ]] && source "${HOME}/d/wali/shell/wali.zsh"
+# Setup links Wali's helpers from its registered checkout.
+_wali_shell="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/wali.zsh"
+[[ -r "$_wali_shell" ]] && source "$_wali_shell"
+unset _wali_shell
 
 if [[ -d "${HOME}/.shell/private" ]]; then
     for file in "${HOME}/.shell/private"/*; do

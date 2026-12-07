@@ -631,9 +631,35 @@ function setup_external_clones() {
     setup_prism_dependencies
 }
 
+function link_familiar_checkout() {
+    if [[ -d "$FAMILIAR_ROOT" ]]; then
+        ln_s "$FAMILIAR_ROOT" "${XDG_CONFIG_HOME}/dotfiles/familiar"
+    fi
+}
+
+function apply_graphical_manifest() {
+    local prism_template="${PRISM_ROOT}/integrations/niri/noctalia-palette.template"
+    if [[ -n "${OHAI_ROOT:-}" &&
+        ( "$OHAI_ROOT" != /* || ! -r "$OHAI_ROOT/ohai/templates/noctalia/ohai-config.toml" ) ]]; then
+        echo "OHAI_ROOT must be an absolute Ohai checkout with its Noctalia template" >&2
+        return 1
+    fi
+
+    apply_manifest "${DOTS_HOME}/install-graphical.toml"
+    ln_s "$prism_template" "${XDG_CONFIG_HOME}/noctalia/prism-palette.template"
+    link_familiar_checkout
+    if [[ -n "${OHAI_ROOT:-}" ]]; then
+        ln_s "$OHAI_ROOT" "${XDG_CONFIG_HOME}/dotfiles/ohai"
+    fi
+}
+
 function setup_shell_links() {
     phase "Shell links"
     apply_manifest "${DOTS_HOME}/install.toml"
+
+    if [[ -r "${WALI_ROOT}/shell/wali.zsh" ]]; then
+        ln_s "${WALI_ROOT}/shell/wali.zsh" "${XDG_CONFIG_HOME}/dotfiles/wali.zsh"
+    fi
 
     local completion_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/zsh/site-functions"
     ensure_dir "$completion_dir"
@@ -703,7 +729,7 @@ function setup_graphical_config_links() {
     local niri_generated="${prism_generated}/prism.kdl"
     local kitty_generated="${prism_generated}/kitty.conf"
     local niri_generated_before=""
-    apply_manifest "${DOTS_HOME}/install-graphical.toml"
+    apply_graphical_manifest
 
     ensure_dir "${DOTS_HOME}/prism/$(hostname)/contexts"
     ln_s "${DOTS_HOME}/prism/$(hostname)" "${XDG_CONFIG_HOME}/prism"
@@ -790,6 +816,7 @@ function setup_systemd_user_units() {
 
     phase "Systemd user units"
     apply_manifest "${DOTS_HOME}/install-linux.toml"
+    link_familiar_checkout
 
     if [[ "$ENABLE_USER_TIMERS" == "true" ]]; then
         run systemctl --user daemon-reload
@@ -839,7 +866,7 @@ function setup_application_config_links() {
     phase "Application config links"
 
     if [[ "$HEADLESS" == "false" ]]; then
-        apply_manifest "${DOTS_HOME}/install-graphical.toml"
+        apply_graphical_manifest
     fi
     apply_manifest "${DOTS_HOME}/install.toml"
     run python3 "${DOTS_HOME}/lib/git-packing-policy.py" write "$HOME" "$DOTS_HOME"
@@ -876,6 +903,7 @@ function setup_mime_links() {
 
     phase "MIME links"
     apply_manifest "${DOTS_HOME}/install-linux.toml"
+    link_familiar_checkout
     if [[ "$LINK_ONLY" != "true" ]] && command -v update-mime-database >/dev/null; then
         run update-mime-database "${HOME}/.local/share/mime"
     fi

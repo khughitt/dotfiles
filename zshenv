@@ -155,6 +155,5 @@ export SUDO_ASKPASS=/usr/bin/ksshaskpass
 #     export SSH_AUTH_SOCK=$SOCK
 # fi
 
-# familiar-forge post-split configuration (Phase 3 repository split)
-export FAMILIAR_FORGE_THEME_DIR="$HOME/d/familiar-cats"
+# familiar-forge graph state
 export FAMILIAR_FORGE_THEME_GRAPH_DIR="$HOME/.local/share/familiar-forge/graphs/cats"

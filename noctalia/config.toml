@@ -44,7 +44,7 @@ position_vertical = "top_right"
 transparency_mode = "glass"
 
 [hooks]
-theme_mode_changed = ["~/d/familiar/bin/familiar-noctalia scheme-sync"]
+theme_mode_changed = ['"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/familiar/bin/familiar-noctalia" scheme-sync']
 wallpaper_changed = ["~/bin/prism context wallpaper \"$NOCTALIA_WALLPAPER_PATH\"", "~/bin/walictl observe"]
 colors_changed = ["~/bin/prism apply niri"]
 
