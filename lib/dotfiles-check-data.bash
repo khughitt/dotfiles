@@ -10,6 +10,7 @@ bash_files=(
     scripts/check-hygiene
     scripts/check-code
     scripts/test-one
+    scripts/render-kernel-gate-config
     .githooks/pre-commit
     .githooks/pre-push
     lib/dotfiles-check-data.bash

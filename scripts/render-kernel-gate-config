@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if ! registry=$(tasks resolve atoms --json); then
+    echo "kernel-gate config: could not resolve atoms in the tasks registry" >&2
+    exit 1
+fi
+
+python3 -c '
+import json
+from pathlib import Path
+import shlex
+import sys
+
+try:
+    result, = json.load(sys.stdin)["results"]
+    if result["status"] != "resolved" or result["prefix"] != "atoms":
+        raise ValueError("register the atoms checkout before rendering")
+    checkout = Path(result["root"])
+    if not checkout.is_absolute() or not checkout.is_dir():
+        raise ValueError("the registered atoms checkout must be an existing absolute path")
+    template = Path(sys.argv[1]).read_text()
+    assignment = "\nATOMS_REPO=\n"
+    if template.count(assignment) != 1:
+        raise ValueError("expected one empty ATOMS_REPO assignment in the template")
+except (KeyError, OSError, TypeError, ValueError) as error:
+    sys.exit(f"kernel-gate config: atoms: {error}")
+
+print(template.replace(assignment, f"\nATOMS_REPO={shlex.quote(str(checkout))}\n"), end="")
+' "$root/pacman/kernel-gate.conf" <<<"$registry"

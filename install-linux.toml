@@ -5,6 +5,7 @@ include = [
 ]
 
 [links]
+"$XDG_CONFIG_HOME/systemd/user/ssd3-tmp-clean.tmpfiles.conf" = "systemd/user/ssd3-tmp-clean.tmpfiles.conf"
 "$XDG_CONFIG_HOME/hostkit/git-index-retention.json" = "config/hostkit/git-index-retention.json"
 "$XDG_CONFIG_HOME/fcitx" = "fcitx"
 "$XDG_CONFIG_HOME/mimeapps.list" = "mimeapps.list"

@@ -6,7 +6,13 @@ alias ay='agy --dangerously-skip-permissions'
 # claude code
 alias cl='claude --dangerously-skip-permissions'
 alias clr='claude --dangerously-skip-permissions --resume'
-alias clp='claude --dangerously-skip-permissions --plugin-dir ~/d/proto/science'
+clp() {
+  if [[ ! -d "${CLAUDE_SCIENCE_PLUGIN_DIR:-}" ]]; then
+    print -u2 'clp: set CLAUDE_SCIENCE_PLUGIN_DIR to the Science plugin directory'
+    return 1
+  fi
+  claude --dangerously-skip-permissions --plugin-dir "$CLAUDE_SCIENCE_PLUGIN_DIR" "$@"
+}
 
 # codex
 # --no-daemon: Codex 0.160+ otherwise runs hooks under its shared background server,
@@ -37,8 +43,8 @@ alias ghci='ghci-color'
 alias jl='jupyter lab'
 
 # lit-walk
-alias lw='cd $PROJ/lit-explore/lit-walk poetry run lit-walk'
-alias lwd="cd $PROJ/lit-explore/lit-walk poetry run lit-walk --config='~/.config/lit/config-dev.yml'"
+alias lw=lit-walk
+alias lwd='lit-walk --config="${XDG_CONFIG_HOME:-$HOME/.config}/lit/config-dev.yml"'
 
 # neovim
 alias vi=nvim

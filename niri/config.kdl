@@ -124,15 +124,15 @@ spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ipython"
 spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ghci"
 spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "mindful"
 spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "dashboard"
-spawn-sh-at-startup "qs -p ~/d/software/ohai/ohai/shell.qml"
-spawn-sh-at-startup "node ~/d/software/ohai/bin/ohai-mcp"
+spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -d \"$ohai\" ]; then exec qs -p \"$ohai/ohai/shell.qml\"; fi"
+spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -d \"$ohai\" ]; then exec node \"$ohai/bin/ohai-mcp\"; fi"
 
 // Replaces `ohai-status reset`, whose binary is deleted — familiar owns agent state now.
 // Retained workspace-awareness feed: niri-windows.json maps windows to workspaces and
 // resyncs on every window/workspace event and every change to agents.json. A SessionStart
 // hook cannot follow later moves; if the watcher dies, this feed goes stale.
-spawn-sh-at-startup "~/d/familiar/bin/familiar-niri watch"
-spawn-sh-at-startup "qs -d -p ~/d/familiar/integrations/niri-desktop"
+spawn-sh-at-startup "exec \"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/familiar/bin/familiar-niri\" watch"
+spawn-sh-at-startup "exec qs -d -p \"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/familiar/integrations/niri-desktop\""
 
 prefer-no-csd
 

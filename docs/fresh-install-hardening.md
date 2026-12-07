@@ -46,7 +46,7 @@ Link user units and selected maintenance timers using:
 
 Apply a Noctalia palette once to create the promoted theme; until then committed
 fallbacks apply. Enable host-specific units such as `familiar-reap.timer` only
-when their referenced project exists (`~/d/familiar` for Familiar). Mindful,
+when setup has linked the registered project. Mindful,
 Git-index retention and convergence have separate activation gates; see setup.
 
 ## NVMe power management and mounts
@@ -264,14 +264,41 @@ for d in /usr/lib/modules/[0-9]*/; do
 done
 ```
 
-The local gate deliberately pins linux and linux-headers as a pair. Install
-root-owned copies; never let a root pacman hook execute a user-writable launcher:
+The local gate deliberately pins linux and linux-headers as a pair. From the
+owner's account, render the config using the registered Atoms checkout. Both the
+root hook and the user timer read the resulting absolute path. Inspect the
+rendered file before installing the root-owned copies.
 
 ```sh
-install -m 0755 bin/kernel-gate /usr/local/bin/kernel-gate
-install -m 0644 pacman/hooks/65-kernel-headers-sync.hook /etc/pacman.d/hooks/
-install -m 0644 pacman/kernel-gate.conf /etc/kernel-gate.conf
+(
+    set -eu
+    config=$(mktemp)
+    trap 'rm -f -- "$config"' EXIT
+    scripts/render-kernel-gate-config > "$config"
+    cat "$config"
+)
 ```
+
+For a host with no Atoms checkout, install the empty assignment from
+`pacman/kernel-gate.conf`. The status then reports certification as unknown.
+For a host with Atoms, preserve any existing `/etc/kernel-gate.conf` under a
+new backup name before replacement. Render again from the owner account and
+install the resulting file only after the renderer succeeds.
+
+```sh
+(
+    set -eu
+    config=$(mktemp)
+    trap 'rm -f -- "$config"' EXIT
+    scripts/render-kernel-gate-config > "$config"
+    sudo install -m 0755 bin/kernel-gate /usr/local/bin/kernel-gate
+    sudo install -m 0644 pacman/hooks/65-kernel-headers-sync.hook /etc/pacman.d/hooks/
+    sudo install -m 0644 "$config" /etc/kernel-gate.conf
+)
+```
+
+Rerender and reinstall the config whenever the Atoms checkout moves. To roll
+back the config, reinstall the saved copy with mode 0644.
 
 Add both packages to IgnorePkg in `/etc/pacman.conf`, preserving other entries:
 

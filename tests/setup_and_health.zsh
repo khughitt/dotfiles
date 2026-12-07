@@ -9,12 +9,13 @@ source "${0:A:h}/tmp_cleanup.zsh"
 source "${repo_root}/lib/dotfiles-setup-data.bash"
 
 real_hostkit_src="${HOSTKIT_SRC:-}"
-if [[ -z "$real_hostkit_src" || ! -d "$real_hostkit_src" ]]; then
-  if [[ -d "${HOME}/d/hostkit" ]]; then
-    real_hostkit_src="${HOME}/d/hostkit"
-  elif [[ -d "${repo_root:h}/hostkit" ]]; then
-    real_hostkit_src="${repo_root:h}/hostkit"
-  fi
+if [[ -z "$real_hostkit_src" ]] && (( $+commands[tasks] )); then
+  real_hostkit_src=$(tasks resolve hostkit --json | python3 -c '
+import json, sys
+result, = json.load(sys.stdin)["results"]
+if result["status"] == "resolved":
+    print(result["root"])
+')
 fi
 
 fail() {
@@ -307,6 +308,8 @@ seed_external_checkouts() {
     printf '#!/bin/sh\nexit 0\n' > "${tmp}/home/d/lookout/bin/lookout"
     chmod +x "${tmp}/home/d/lookout/bin/lookout"
   fi
+  mkdir -p "${tmp}/home/d/prism/integrations/niri"
+  touch "${tmp}/home/d/prism/integrations/niri/noctalia-palette.template"
   if [[ "${PRISM_PLUGIN_SOURCE_PRESENT:-true}" == true ]]; then
     mkdir -p "${tmp}/home/d/prism/integrations/noctalia-plugin" "${tmp}/home/d/prism/bin"
     touch "${tmp}/home/d/prism/integrations/noctalia-plugin/plugin.toml"
@@ -3383,6 +3386,12 @@ EOF
   printf '#!/bin/sh\nexit 0\n' > "${relocated_tmp}/lookout/bin/lookout"
   chmod +x "${relocated_tmp}/lookout/bin/lookout"
 
+  mkdir -p "${relocated_tmp}/prism/integrations/niri" "${relocated_tmp}/wali/shell" \
+    "${relocated_tmp}/familiar/bin" "${relocated_tmp}/ohai/ohai/templates/noctalia"
+  printf 'prism palette template\n' > "${relocated_tmp}/prism/integrations/niri/noctalia-palette.template"
+  printf 'export WALI_FIXTURE=relocated\n' > "${relocated_tmp}/wali/shell/wali.zsh"
+  printf 'ohai config template\n' > "${relocated_tmp}/ohai/ohai/templates/noctalia/ohai-config.toml"
+
   # Copy the hostkit and ops launchers, then leave ~/d empty for git-packing-policy.
   seed_external_checkouts "$tmp"
   cp -a "${tmp}/home/d/hostkit/." "${relocated_tmp}/hostkit/"
@@ -3396,6 +3405,7 @@ hostkit = "${relocated_tmp}/hostkit"
 wali = "${relocated_tmp}/wali"
 prism = "${relocated_tmp}/prism"
 pressure = "${relocated_tmp}/noctalia-resource-alert"
+fam = "${relocated_tmp}/familiar"
 ops = "${relocated_tmp}/ops"
 look = "${relocated_tmp}/lookout"
 EOF
@@ -3437,6 +3447,7 @@ EOF
     WORKTREE_SCAN_ROOT="${tmp}/missing-scan-root" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
     PATH="${tmp}/bin:/usr/bin:/bin" \
+    OHAI_ROOT="${relocated_tmp}/ohai" \
     bash "$fixture/setup.sh" --link-only \
     --only preflight,shell,common-config,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
     fail "setup.sh failed with relocated checkouts: ${output}"
@@ -3454,6 +3465,23 @@ EOF
   [[ "$(readlink "${tmp}/data/noctalia/plugins/resource-pressure-alert")" == "${relocated_tmp}/noctalia-resource-alert" ]] || \
     fail "noctalia-plugins phase did not link resource-pressure-alert from relocated checkout"
 
+  python3 - "$ext_xdg" <<'PYTHON'
+from pathlib import Path
+import sys
+import tomllib
+
+config = Path(sys.argv[1])
+with (config / "noctalia/templates.toml").open("rb") as stream:
+    templates = tomllib.load(stream)["theme"]["templates"]["user"]
+for name, expected in (("prism", "prism palette template"), ("ohai", "ohai config template")):
+    source = Path(templates[name]["input_path"].replace("$XDG_CONFIG_HOME", str(config)))
+    assert source.read_text().strip() == expected, f"Noctalia did not find the relocated {name} template"
+PYTHON
+  [[ "${ext_xdg}/dotfiles/familiar" -ef "${relocated_tmp}/familiar" ]] || \
+    fail "Familiar launchers did not follow the registry"
+  [[ "${ext_xdg}/dotfiles/wali.zsh" -ef "${relocated_tmp}/wali/shell/wali.zsh" ]] || \
+    fail "Wali shell helpers did not follow the registry"
+
   output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
     XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
     XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
@@ -3469,13 +3497,13 @@ EOF
       fail "relocated checkout test changed ${tree_path} in the source checkout"
   done
 
-  # 3. Verify fallback when a prefix (fam) is omitted from projects.toml or tasks is absent
+  # 3. Verify fallback when a prefix is omitted from projects.toml or tasks is absent
   output=$(env -i HOME="${tmp}/home" XDG_CONFIG_HOME="$ext_xdg" \
     WORKTREE_SCAN_ROOT="${tmp}/scan-fallback" PATH="${tmp}/bin:/usr/bin:/bin" \
-    bash -c 'source "$1"; dotfiles_project_root fam' bash "${repo_root}/lib/dotfiles-setup-data.bash") || \
-    fail "dotfiles_project_root failed to fall back for unregistered prefix fam"
-  [[ "$output" == "${tmp}/scan-fallback/familiar" ]] || \
-    fail "expected fallback path ${tmp}/scan-fallback/familiar, got: ${output}"
+    bash -c 'source "$1"; dotfiles_project_root unregistered' bash "${repo_root}/lib/dotfiles-setup-data.bash") || \
+    fail "dotfiles_project_root failed to fall back for an unregistered prefix"
+  [[ "$output" == "${tmp}/scan-fallback/unregistered" ]] || \
+    fail "expected fallback path ${tmp}/scan-fallback/unregistered, got: ${output}"
 
   output=$(env -i HOME="${tmp}/home" XDG_CONFIG_HOME="$ext_xdg" \
     WORKTREE_SCAN_ROOT="${tmp}/scan-fallback" PATH="/usr/bin:/bin" \

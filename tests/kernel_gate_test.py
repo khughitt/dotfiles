@@ -17,7 +17,7 @@ The script is driven for real against stub pacman/pacman-conf/uname/file
 binaries on PATH.
 """
 
-import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -93,6 +93,8 @@ def gate(tmp_path):
         stub.write_text(body)
         stub.chmod(0o755)
 
+    home = tmp_path / "home"
+    home.mkdir()
     calls = tmp_path / "calls"
     notify_calls = tmp_path / "notify"
     conf = tmp_path / "kernel-gate.conf"
@@ -100,10 +102,12 @@ def gate(tmp_path):
 
     def run(*args, atoms_repo=None, **env):
         if atoms_repo is not None:
-            conf.write_text(f"ATOMS_REPO={atoms_repo}\n")
+            conf.write_text(f"ATOMS_REPO={shlex.quote(str(atoms_repo))}\n")
         environ = {
-            **os.environ,
-            "PATH": f"{bindir}:{os.environ['PATH']}",
+            "PATH": f"{bindir}:/usr/bin:/bin",
+            "HOME": str(home),
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
             "KERNEL_GATE_CONF": str(conf),
             "STUB_CALLS": str(calls),
             "NOTIFY_CALLS": str(notify_calls),
@@ -235,3 +239,57 @@ def test_nudge_stays_quiet_on_a_machine_without_the_gate(gate):
     assert result.returncode == 0
     assert "the gate is not in place" in result.stdout
     assert gate.notifications() == ""
+
+
+@pytest.mark.parametrize("registry_state", ["resolved", "unregistered", "failed"])
+def test_render_kernel_gate_config(tmp_path, registry_state):
+    atoms = tmp_path / "moved atoms' checkout"
+    atoms.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    tasks = bindir / "tasks"
+    tasks.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, os, sys\n"
+        "assert sys.argv[1:] == ['resolve', 'atoms', '--json']\n"
+        "print(json.dumps({'results': [{'prefix': 'atoms', "
+        "'status': os.environ['RESULT'], 'root': os.environ['ATOMS_FIXTURE']}]}))\n"
+        "if os.environ['FAIL_LOOKUP'] == '1': sys.exit(1)\n"
+    )
+    tasks.chmod(0o755)
+    command = ROOT / "scripts" / "render-kernel-gate-config"
+    assert command.is_file(), "kernel-gate needs an installation-time registry renderer"
+    rendered = subprocess.run(
+        ["bash", str(command)],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{bindir}:/usr/bin:/bin",
+            "HOME": str(home),
+            "RESULT": "unregistered" if registry_state == "unregistered" else "resolved",
+            "FAIL_LOOKUP": "1" if registry_state == "failed" else "0",
+            "ATOMS_FIXTURE": str(atoms),
+        },
+    )
+    if registry_state != "resolved":
+        assert rendered.returncode != 0
+        assert rendered.stdout == ""
+        assert "atoms" in rendered.stderr
+        return
+
+    assert rendered.returncode == 0, rendered.stderr
+    conf = tmp_path / "kernel-gate.conf"
+    conf.write_text(rendered.stdout)
+    for account in ("user", "root"):
+        account_home = tmp_path / account
+        account_home.mkdir()
+        loaded = subprocess.run(
+            ["bash", "-c", 'source "$1"; printf "%s" "$ATOMS_REPO"', "bash", str(conf)],
+            check=True,
+            capture_output=True,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(account_home)},
+        )
+        assert loaded.stdout == str(atoms)
