@@ -894,16 +894,40 @@ function setup_dropbox_ignores() {
         return 1
     fi
 
-    # Append, as one block, each native rule the host's file lacks as a line.
-    local rules_file="${HOME}/d/rules.dropboxignore" rule missing_rules=""
+    # Append, as one block, each native rule the host's file lacks as a line. A
+    # file holding retired rules is rewritten in place (the client watches it)
+    # without them, keeping every other line, in the same write as the append.
+    local rules_file="${HOME}/d/rules.dropboxignore" rule missing_rules="" retired_found=false
     if [[ -d "${HOME}/d" ]]; then
+        if [[ -e "$rules_file" ]] && ! [[ -f "$rules_file" && -r "$rules_file" ]]; then
+            echo "cannot read ${rules_file} as a regular file"
+            return 1
+        fi
         for rule in "${DOTFILES_DROPBOX_RULES[@]}"; do
             if [[ -e "$rules_file" ]] && grep -Fxq -- "$rule" "$rules_file"; then
                 continue
             fi
             missing_rules+="${missing_rules:+$'\n'}${rule}"
         done
-        if [[ -n "$missing_rules" ]]; then
+        for rule in "${DOTFILES_DROPBOX_RETIRED_RULES[@]}"; do
+            if [[ -f "$rules_file" ]] && grep -Fxq -- "$rule" "$rules_file"; then
+                retired_found=true
+            fi
+        done
+        if [[ "$retired_found" == "true" ]]; then
+            # grep exits 1 when every line is retired; the x keeps trailing newlines.
+            local rules_text
+            rules_text="$(
+                grep -Fvx -f <(printf '%s\n' "${DOTFILES_DROPBOX_RETIRED_RULES[@]}") -- "$rules_file"
+                (($? <= 1)) || exit 1
+                printf x
+            )" || return 1
+            rules_text="${rules_text%x}"
+            if [[ -n "$missing_rules" ]]; then
+                rules_text+=$'\n'"${missing_rules}"$'\n'
+            fi
+            run bash -c 'printf "%s" "$2" > "$1"' bash "$rules_file" "$rules_text"
+        elif [[ -n "$missing_rules" ]]; then
             run bash -c 'printf "\n%s\n" "$2" >> "$1"' bash "$rules_file" "$missing_rules"
         fi
     else
