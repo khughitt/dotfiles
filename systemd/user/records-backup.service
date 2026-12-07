@@ -1,0 +1,12 @@
+[Unit]
+Description=Verify an encrypted backup of committed task records
+ConditionHost=titan
+
+[Service]
+Type=oneshot
+Environment="PATH=/usr/bin:/bin:%h/.cargo/bin:%h/.local/bin:%h/bin"
+ExecStart=%h/.cargo/bin/tasks records backup --config %E/tasks/records-backup.toml
+TimeoutStartSec=2h
+TimeoutStopSec=15s
+KillMode=control-group
+UMask=0077

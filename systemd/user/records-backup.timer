@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up committed task records daily
+ConditionHost=titan
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=records-backup.service
+
+[Install]
+WantedBy=timers.target
