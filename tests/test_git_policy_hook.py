@@ -127,3 +127,17 @@ def test_prepare_message_route_runs_alongside_repository_hook(policy_hook):
     refused = git("commit", "--no-verify", "--allow-empty", "-qm", "fixture: refused")
     assert refused.returncode != 0
     assert git("rev-parse", "HEAD").stdout == old_head
+
+
+def test_records_tasks_launcher_does_not_hide_a_missing_executable(policy_hook):
+    _, env, _, install_stub, commands, _ = policy_hook
+    shim = commands / "tasks"
+    shim.symlink_to(ROOT / "bin/tasks-records-route")
+    missing = subprocess.run(["tasks", "where", "--json"], env=env, capture_output=True, text=True)
+    assert missing.returncode == 127
+    assert "records routing requires the reviewed executable" in missing.stderr
+    cargo = Path(env["HOME"]) / ".cargo/bin"
+    install_stub(cargo, "tasks", 'printf "%s\\n" "$@"\n')
+    allowed = subprocess.run(["tasks", "where", "/checkout with spaces", "--json"],
+                             env=env, capture_output=True, text=True, check=True)
+    assert allowed.stdout.splitlines() == ["where", "/checkout with spaces", "--json"]

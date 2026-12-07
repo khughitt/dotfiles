@@ -10,6 +10,12 @@ before starting a harness or invoking commit-producing Git commands. The global
 `prepare-commit-msg` and `pre-commit` guards run alongside each repository's own
 hooks. Enroll only after the Tasks and Ops policy commands on PATH, the managed
 Git path, and the host-local descriptor have been verified together.
+
+For the enrolled client, stage `bin/tasks-records-route` as `tasks` ahead of
+the reviewed executable in `~/.cargo/bin`. The existing test wrappers receive
+a failure even if that executable disappears. Include the local launcher's
+PATH position, executable identity and rollback preimage in the deployment
+check. Install it only as part of the authorized records cutover.
 [Host setup](setup.md) covers installation; [desktop themes](desktop-themes.md)
 covers the palette contract. Development commands do not authorize live setup.
 
