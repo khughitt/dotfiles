@@ -3392,6 +3392,13 @@ EOF
   printf 'export WALI_FIXTURE=relocated\n' > "${relocated_tmp}/wali/shell/wali.zsh"
   printf 'ohai config template\n' > "${relocated_tmp}/ohai/ohai/templates/noctalia/ohai-config.toml"
 
+  mkdir -p "${relocated_tmp}/cats checkout/.venv/bin"
+  cat > "${relocated_tmp}/cats checkout/.venv/bin/cats" <<'EOF'
+#!/usr/bin/env sh
+printf 'relocated-cats:%s\n' "$1"
+EOF
+  chmod +x "${relocated_tmp}/cats checkout/.venv/bin/cats"
+
   # Copy the hostkit and ops launchers, then leave ~/d empty for git-packing-policy.
   seed_external_checkouts "$tmp"
   cp -a "${tmp}/home/d/hostkit/." "${relocated_tmp}/hostkit/"
@@ -3447,7 +3454,7 @@ EOF
     WORKTREE_SCAN_ROOT="${tmp}/missing-scan-root" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
     PATH="${tmp}/bin:/usr/bin:/bin" \
-    OHAI_ROOT="${relocated_tmp}/ohai" \
+    OHAI_ROOT="${relocated_tmp}/ohai" CATS_ROOT="${relocated_tmp}/cats checkout" \
     bash "$fixture/setup.sh" --link-only \
     --only preflight,shell,common-config,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
     fail "setup.sh failed with relocated checkouts: ${output}"
@@ -3481,6 +3488,10 @@ PYTHON
     fail "Familiar launchers did not follow the registry"
   [[ "${ext_xdg}/dotfiles/wali.zsh" -ef "${relocated_tmp}/wali/shell/wali.zsh" ]] || \
     fail "Wali shell helpers did not follow the registry"
+  output=$(env -i HOME="${tmp}/home" PATH="${tmp}/home/.local/bin:/usr/bin:/bin" \
+    cats --version) || fail "shell phase did not install Cats on PATH"
+  [[ "$output" == "relocated-cats:--version" ]] || fail "Cats did not execute from the selected checkout"
+
 
   output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
     XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
