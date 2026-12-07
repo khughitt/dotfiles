@@ -655,7 +655,16 @@ function apply_graphical_manifest() {
 
 function setup_shell_links() {
     phase "Shell links"
+    if [[ -n "${CATS_ROOT:-}" &&
+        ( "$CATS_ROOT" != /* || ! -x "$CATS_ROOT/.venv/bin/cats" ) ]]; then
+        echo "CATS_ROOT must be an absolute Cats checkout with an installed .venv/bin/cats" >&2
+        return 1
+    fi
+
     apply_manifest "${DOTS_HOME}/install.toml"
+    if [[ -n "${CATS_ROOT:-}" ]]; then
+        ln_s "$CATS_ROOT/.venv/bin/cats" "${HOME}/.local/bin/cats"
+    fi
 
     if [[ -r "${WALI_ROOT}/shell/wali.zsh" ]]; then
         ln_s "${WALI_ROOT}/shell/wali.zsh" "${XDG_CONFIG_HOME}/dotfiles/wali.zsh"

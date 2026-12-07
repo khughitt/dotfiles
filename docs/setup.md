@@ -57,8 +57,12 @@ phases after updating the registry following a move.
 For an unregistered Ohai checkout, pass its absolute path as `OHAI_ROOT` when
 running the graphical or application phase. Setup links it under
 `$XDG_CONFIG_HOME/dotfiles/ohai` for Niri and Noctalia. Pass the new root if
-Ohai moves. Install the `cats` and `lit-walk` commands on `PATH` if you use
-them. Set `CLAUDE_SCIENCE_PLUGIN_DIR` in the private shell configuration if you
+Ohai moves. For Cats, pass its checkout as `CATS_ROOT` to the shell phase
+after preparing its virtual environment. Setup links the installed `cats`
+command into `~/.local/bin`. Re-create the virtual environment at the new
+location after a move, then rerun the shell phase with the new root.
+Install `lit-walk` on `PATH` if you use its aliases.
+Set `CLAUDE_SCIENCE_PLUGIN_DIR` in the private shell configuration if you
 use `clp`. Pass a palette directory to `color_preview` or set
 `COLORMAGE_PALETTE_DIR` to use it without an argument. For private Familiar pins, use a normalized Git `remote:` or a
 unique `project:` basename to keep the same identity across checkout moves.
