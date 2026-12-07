@@ -3,6 +3,13 @@
 Type: guide; document types 1.
 
 This guide covers isolated development, test policy and documentation maintenance.
+
+On a host enrolled in single-authority records routing, the shell launchers and
+the managed `git` executable check the effective workspace with Ops policy
+before starting a harness or invoking commit-producing Git commands. The global
+`prepare-commit-msg` and `pre-commit` guards run alongside each repository's own
+hooks. Enroll only after the Tasks and Ops policy commands on PATH, the managed
+Git path, and the host-local descriptor have been verified together.
 [Host setup](setup.md) covers installation; [desktop themes](desktop-themes.md)
 covers the palette contract. Development commands do not authorize live setup.
 
