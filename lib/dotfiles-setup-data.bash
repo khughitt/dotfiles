@@ -19,12 +19,31 @@ DOTFILES_NOCTALIA_GENERATED=(
 # also matches a symlink or file of that name and splits an already-synced tree
 # (new items local, old ones synced). So .venv and .worktrees stay out, because
 # work-link's links must reach the peer, and so do generic names such as build
-# and dist. A root-relative rule names one project's cache, added only once that
-# tree no longer syncs. setup.sh appends the rules a host's file lacks.
+# and dist. Every rule holds at any depth: a root-anchored rule names a checkout's
+# place in the tree and stops matching when it moves. A submodule's index rules
+# name its admin directory under .git/modules, never with ** before the index
+# basename, which would also hide refs such as refs/heads/index-x. A rule for one
+# project's cache is added only once that tree no longer syncs. setup.sh appends
+# the rules a host's file lacks.
 DOTFILES_DROPBOX_RULES=(
     "**/.git/index*"
     "**/.git/sharedindex*"
     "**/.git/next-index-*"
+    "**/.git/modules/vendor/superpowers/index*"
+    "**/.git/modules/vendor/superpowers/sharedindex*"
+    "**/.git/modules/vendor/superpowers/next-index-*"
+    "**/.git/modules/vendor/agent-skills/index*"
+    "**/.git/modules/vendor/agent-skills/sharedindex*"
+    "**/.git/modules/vendor/agent-skills/next-index-*"
+    "**/.git/modules/web-ui/index*"
+    "**/.git/modules/web-ui/sharedindex*"
+    "**/.git/modules/web-ui/next-index-*"
+    "**/.git/modules/api/index*"
+    "**/.git/modules/api/sharedindex*"
+    "**/.git/modules/api/next-index-*"
+    "**/.git/modules/traefik-forward-auth/index*"
+    "**/.git/modules/traefik-forward-auth/sharedindex*"
+    "**/.git/modules/traefik-forward-auth/next-index-*"
     "**/node_modules/"
     "**/__pycache__/"
     "**/.pytest_cache/"
@@ -32,6 +51,25 @@ DOTFILES_DROPBOX_RULES=(
     "**/.mypy_cache/"
     "**/.uv-cache/"
     "**/.snakemake/"
+    "**/obs/.cache/"
+)
+
+# Root-anchored rules that earlier setups and the manual submodule migration wrote.
+# setup.sh removes them in the same write that appends their depth-independent
+# replacements above, so no index or cache is unmatched in between.
+DOTFILES_DROPBOX_RETIRED_RULES=(
+    "/lore/.git/modules/vendor/superpowers/index*"
+    "/lore/.git/modules/vendor/superpowers/sharedindex*"
+    "/lore/.git/modules/vendor/superpowers/next-index-*"
+    "/mindful/v2/.git/modules/web-ui/index*"
+    "/mindful/v2/.git/modules/web-ui/sharedindex*"
+    "/mindful/v2/.git/modules/web-ui/next-index-*"
+    "/mindful/v2/.git/modules/api/index*"
+    "/mindful/v2/.git/modules/api/sharedindex*"
+    "/mindful/v2/.git/modules/api/next-index-*"
+    "/mindful/v2/.git/modules/traefik-forward-auth/index*"
+    "/mindful/v2/.git/modules/traefik-forward-auth/sharedindex*"
+    "/mindful/v2/.git/modules/traefik-forward-auth/next-index-*"
     "/obs/.cache/"
 )
 
