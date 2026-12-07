@@ -1,19 +1,26 @@
-"""Check the disabled records publisher's configured operator entry point."""
+"""Check the disabled records jobs and their operator entry points."""
 
 from configparser import ConfigParser
 from pathlib import Path
 import shlex
 import tomllib
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_records_publisher_is_bound_to_one_host_and_explicit_config():
+@pytest.mark.parametrize(
+    "operation,timer_schedule",
+    [("push", ("OnUnitActiveSec", "30min")), ("backup", ("OnCalendar", "daily"))],
+)
+def test_records_job_is_bound_to_one_host_and_explicit_config(operation, timer_schedule):
     manifest = tomllib.loads((ROOT / "install-linux.toml").read_text())["links"]
+    job = "records-publish" if operation == "push" else "records-backup"
     units = {}
     for suffix in ("service", "timer"):
-        name = f"records-publish.{suffix}"
+        name = f"{job}.{suffix}"
         target = manifest[f"$XDG_CONFIG_HOME/systemd/user/{name}"]
         unit = ConfigParser(interpolation=None)
         assert unit.read(ROOT / target)
@@ -23,8 +30,14 @@ def test_records_publisher_is_bound_to_one_host_and_explicit_config():
     assert publisher.isalnum()
     assert units["timer"]["Unit"]["ConditionHost"] == publisher
     assert units["timer"]["Install"]["WantedBy"] == "timers.target"
-    assert units["timer"]["Timer"]["Unit"] == "records-publish.service"
-    assert units["timer"]["Timer"]["OnUnitActiveSec"] == "30min"
+    assert units["timer"]["Timer"]["Unit"] == f"{job}.service"
+    key, value = timer_schedule
+    assert units["timer"]["Timer"][key] == value
+    if operation == "backup":
+        assert units["timer"]["Timer"].getboolean("Persistent")
+        publication = ConfigParser(interpolation=None)
+        assert publication.read(ROOT / manifest["$XDG_CONFIG_HOME/systemd/user/records-publish.service"])
+        assert publisher == publication["Unit"]["ConditionHost"]
     executable, *args = shlex.split(units["service"]["Service"]["ExecStart"])
     assert executable == "%h/.cargo/bin/tasks"
-    assert args == ["records", "push", "--config", "%E/tasks/records-push.toml"]
+    assert args == ["records", operation, "--config", f"%E/tasks/records-{operation}.toml"]

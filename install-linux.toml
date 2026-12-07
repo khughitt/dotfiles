@@ -30,3 +30,5 @@ include = [
 "$XDG_CONFIG_HOME/systemd/user/git-index-health.timer" = "hostkit:systemd/user/git-index-health.timer"
 "$XDG_CONFIG_HOME/systemd/user/records-publish.service" = "systemd/user/records-publish.service"
 "$XDG_CONFIG_HOME/systemd/user/records-publish.timer" = "systemd/user/records-publish.timer"
+"$XDG_CONFIG_HOME/systemd/user/records-backup.service" = "systemd/user/records-backup.service"
+"$XDG_CONFIG_HOME/systemd/user/records-backup.timer" = "systemd/user/records-backup.timer"
