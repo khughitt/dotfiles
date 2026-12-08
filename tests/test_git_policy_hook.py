@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-EVENTS = ("pre-commit", "commit-msg", "pre-push")
+EVENTS = ("pre-commit", "prepare-commit-msg", "commit-msg", "pre-push")
 
 
 @pytest.fixture
@@ -106,3 +106,38 @@ def test_missing_ops_policy_fails_closed(policy_hook, event):
     result = git("hook", "run", event)
     assert result.returncode != 0
     assert not calls.exists()
+
+
+def test_prepare_message_route_runs_alongside_repository_hook(policy_hook):
+    git, env, calls, install_stub, commands, _ = policy_hook
+    repo = Path(git("rev-parse", "--show-toplevel").stdout.strip())
+    hooks = repo / "hooks"
+    install_stub(hooks, "prepare-commit-msg", 'printf "repository-hook\\n" >> "$HOOK_CALLS"\n')
+    assert git("config", "core.hooksPath", str(hooks)).returncode == 0
+    install_stub(commands, "ops-policy", 'printf "%s\\n" "$1" >> "$HOOK_CALLS"\nexit "$HOOK_STATUS"\n')
+    shown = git("hook", "list", "prepare-commit-msg")
+    assert shown.returncode == 0, shown.stderr
+    assert "ops-policy-prepare-commit-msg" in shown.stdout
+    assert "prepare-commit-msg" in shown.stdout
+    committed = git("commit", "--no-verify", "--allow-empty", "-qm", "fixture: allowed")
+    assert committed.returncode == 0, committed.stderr
+    assert set(calls.read_text().splitlines()) == {"prepare-commit-msg", "repository-hook"}
+    old_head = git("rev-parse", "HEAD").stdout
+    env["HOOK_STATUS"] = "1"
+    refused = git("commit", "--no-verify", "--allow-empty", "-qm", "fixture: refused")
+    assert refused.returncode != 0
+    assert git("rev-parse", "HEAD").stdout == old_head
+
+
+def test_records_tasks_launcher_does_not_hide_a_missing_executable(policy_hook):
+    _, env, _, install_stub, commands, _ = policy_hook
+    shim = commands / "tasks"
+    shim.symlink_to(ROOT / "bin/tasks-records-route")
+    missing = subprocess.run(["tasks", "where", "--json"], env=env, capture_output=True, text=True)
+    assert missing.returncode == 127
+    assert "records routing requires the reviewed executable" in missing.stderr
+    cargo = Path(env["HOME"]) / ".cargo/bin"
+    install_stub(cargo, "tasks", 'printf "%s\\n" "$@"\n')
+    allowed = subprocess.run(["tasks", "where", "/checkout with spaces", "--json"],
+                             env=env, capture_output=True, text=True, check=True)
+    assert allowed.stdout.splitlines() == ["where", "/checkout with spaces", "--json"]

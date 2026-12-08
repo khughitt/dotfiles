@@ -79,6 +79,9 @@
 [hook "ops-policy-pre-commit"]
 	event = pre-commit
 	command = PATH=\"${PATH:+$PATH:}$HOME/.local/bin\" exec ops-policy pre-commit
+[hook "ops-policy-prepare-commit-msg"]
+	event = prepare-commit-msg
+	command = PATH=\"${PATH:+$PATH:}$HOME/.local/bin\" exec ops-policy prepare-commit-msg
 [hook "ops-policy-commit-msg"]
 	event = commit-msg
 	command = PATH=\"${PATH:+$PATH:}$HOME/.local/bin\" exec ops-policy commit-msg
