@@ -6,6 +6,12 @@ function _agent_session {
   local tool=$1 arg
   local -a front=()
   shift
+  local config_home=${XDG_CONFIG_HOME-}
+  [[ $config_home == /* ]] || config_home=$HOME/.config
+  local route=$config_home/tasks/records-route
+  if [[ -e $route.enrolled || -L $route.enrolled || -e $route.toml || -L $route.toml ]]; then
+    command ops-policy route-session "$PWD" "$tool" "$@" || return $?
+  fi
   if [[ $tool == (claude|codex|agy) && -t 0 && -t 1 ]] && (( $+commands[tint] )); then
     front=(tint --)
   fi

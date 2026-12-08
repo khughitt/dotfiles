@@ -1,0 +1,12 @@
+#!/bin/sh
+# The system Git retains its own arguments and hooks through the managed route.
+case ${XDG_CONFIG_HOME-} in
+    /*) config_home=$XDG_CONFIG_HOME ;;
+    *) config_home=$HOME/.config ;;
+esac
+route=$config_home/tasks/records-route
+if [ -e "$route.enrolled" ] || [ -L "$route.enrolled" ] ||
+   [ -e "$route.toml" ] || [ -L "$route.toml" ]; then
+    exec ops-policy managed-git "$@"
+fi
+exec /usr/bin/git "$@"

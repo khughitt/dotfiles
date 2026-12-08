@@ -1,0 +1,8 @@
+#!/bin/sh
+# Install this as tasks ahead of the reviewed binary on a records client.
+binary=$HOME/.cargo/bin/tasks
+if [ ! -x "$binary" ] || [ "$binary" -ef "$0" ]; then
+    printf 'tasks: records routing requires the reviewed executable at %s\n' "$binary" >&2
+    exit 127
+fi
+exec "$binary" "$@"
