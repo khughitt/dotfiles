@@ -48,6 +48,7 @@ a_{ij} = \begin{cases} 1 & (i,j) \in E \\
 \sim
 \propto
 \neq
+\cong    # ≅
 
 # multiplication / times
 \cdot

@@ -1,0 +1,2 @@
+lake new <proj>
+lake build
