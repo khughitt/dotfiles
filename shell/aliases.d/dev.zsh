@@ -76,7 +76,6 @@ alias r=radian
 alias rc=rustc
 
 # science
-alias s='uv run science --color=always'
 
 # snakemake
 alias snek="snakemake"
@@ -92,7 +91,10 @@ ta() {
   fi
   TASKS_FORMAT=pretty tasks --color=always "$@"
 }
-alias tag='TASKS_FORMAT=pretty tasks list | grep -i'
+
+alias ts='TASKS_FORMAT=pretty ta search'
+
+# list + json
 taj() {
   (( $# )) || { print -u2 'usage: taj PATTERN [tasks list options]'; return 2; }
   setopt localoptions pipefail
@@ -100,6 +102,7 @@ taj() {
   shift
   tasks list --json "$@" | jq --arg pattern "$pattern" '.tasks |= map(select(any(.. | strings; test($pattern; "i"))))'
 }
+
 # tasks lists only open tasks unless asked; -c/--closed adds the closed statuses (done,
 # dropped, moved) so a search over the output (tal -c | grep ...) can find finished work.
 tal() {
@@ -122,12 +125,15 @@ tal() {
   fi
   ta list "${args[@]}"
 }
+alias t=tas
 alias tan='ta next'
+alias tat='ta tree'
+alias tad='ta tree --deps'
 alias tap='ta projects'
 alias tals='ta list --sort updated'
 alias taps='ta projects --sort activity'
-alias talu='ta list | grep "\*"'
-alias Talu='Tal | grep "\*" | sort'
+alias talu='ta list | grep "\*" | grep -v shelved'
+alias Talu='Tal | grep "\*" | sort | grep -v shelved'
 
 alias recent_tasks="tal --status done --sort created | head -n10"
 
@@ -167,12 +173,12 @@ tas() {
   if palette=$(_tasks_palette); then
     local -x TASKS_PALETTE=$palette
   fi
-  COLUMNS=$COLUMNS ta show "$@" | moor --terminal-fg --no-linenumbers
+  COLUMNS=$COLUMNS ta show --all-projects "$@" | moor --terminal-fg --no-linenumbers
 }
 
 alias Tal='ta list --all-projects'
 alias Tals='ta list --sort updated'
-alias Tag='TASKS_FORMAT=pretty tasks list --all-projects | grep -i'
+alias Ts='TASKS_FORMAT=pretty ta search --all-projects'
 alias lil='Tal  --process direct --size xs'
 alias smol='Tal  --process direct --size s'
 alias chore='git add tasks && git commit "chore: task updates"'
