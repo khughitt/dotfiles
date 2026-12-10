@@ -1,9 +1,19 @@
+-- cli
+lean --run in.lean
+
+-- import
+import Module
+open Module    -- from Module import *
+
 -- evaluation
 #eval 1 + 2
 
 -- assignment
 def x : String := "..."
 def fn (x: Nat) : Nat := x + x
+
+-- monadic bind (used in do blocks; unwraps IO action results)
+let x <- action..
 
 -- equality
 =
@@ -15,6 +25,16 @@ Int
 Float
 Char
 String
+
+-- functions
+def fn (x: Nat) : Nat := x + x
+
+-- anonymous functions
+fun x => x + 1
+fun (x: Int) => x + 1
+fun
+  | 0 => none
+  | n + 1 => some n
 
 -- structures
 structure Point where
@@ -34,18 +54,72 @@ inductive Nat where
 def Str : Type := String
 
 -- strings
+"foo"
 String.append
+s!"Hi {user}
+
+-- characters
+'x'
 
 -- conditionals
 if .. then .. else
 
--- functions
+-- product types
+Prod α β
+α × β
+def fives : String × Int := ("five", 5)
 
--- vi:syntax=lean
+-- sum types
+Sum α β 
+α⊕ β 
+
+-- lists
+def colors : List String :=
+ ["red", "blue"]
+
+def red := colors[0]
+
+-- pattern-matching
+def isZero (n:Nat) : Bool :=
+  match n with
+    | Nat.zero => true
+    | Nat.succ k => false
+
+def depth (p : Point3D) : Float :=
+  match p with
+  | { x:= h, y := w, z := d } => d
+
+-- "[]" = nil
+def length (α : Type) (xs : List α) : Nat :=
+  match xs with
+  | [] => 0
+  | y :: ys => Nat.succ (length α ys)
+
+-- implicit syntax
+def length : List α → Nat
+  | [] => 0
+  | y :: ys => Nat.succ (length ys)
+
+-- effects ("do" notation)
+def main : IO Unit := do
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+
+-- i/o
+let stdin ← IO.getStdin
+let input <- stdin.getLine
+
+let stdout ← IO.getStdout
+stdout.putStrLn "foo"
+
+-- tactics
+decide  --  decision procedures; program that can check if statement is true/false
+simp    -- "simplify"
+grind 
+
 
 --------------------------------------------------------------------------------
 -- sources:
---
--- 1. https://lean-lang.org/functional_programming_in_lean/Getting-to-Know-Lean/
--- 2. https://lean-lang.org/functional_programming_in_lean/Getting-to-Know-Lean/Datatypes-and-Patterns/
+-- 1. https://lean-lang.org/functional_programming_in_lean/
 --------------------------------------------------------------------------------
+-- vi:syntax=lean
