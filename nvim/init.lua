@@ -90,7 +90,7 @@ vim.opt.guicursor = { 'n-v-c:block-Cursor/lCursor-blinkon0',
 -- ---------------------------------------------------------------------------
 -- Visual Cues
 -- ---------------------------------------------------------------------------
-vim.opt.colorcolumn = { 100 }  -- show right margin
+vim.opt.colorcolumn = { '100' }  -- show right margin
 
 -- ---------------------------------------------------------------------------
 -- Navigation
