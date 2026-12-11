@@ -18,7 +18,7 @@ min = 1
 
 [audio]
 match = ["bitwig", "reaper", "ardour"]   # process name prefixes, case-insensitive
-share = 0.25       # replaces the profile's share while any match is running
+share = 0.125      # replaces the profile's share while any match is running: no larger than long
 reserve = 12       # replaces the profile's reserve while any match is running
 
 [scope]
