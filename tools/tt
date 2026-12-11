@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tt version 16
+# tt version 17
 """Timing wrapper and its reports.
 
     tt <target> -- <command> [args...]
@@ -1769,8 +1769,10 @@ class TaskStore:
             result.append([self.show(t["id"]) for t in found])
         return result[0], result[1]
 
-    def add(self, prefix, title, body, source):
-        answer = self._tasks(prefix, "add", title, "-p", "0", "--size", "m", "--complexity", "high",
+    def add(self, prefix, long_title, body, source):
+        answer = self._tasks(prefix, "add", "Test latency over limit", "--long-title", long_title,
+                             "--tldr", "Timing samples exceeded a configured limit",
+                             "-p", "0", "--size", "m", "--complexity", "high",
                              "--process", "planned", "--tag", "halt", "--tag", "test-latency",
                              "--tag", "testing", "--source", source, "-b", body)
         if answer.get("action") == "reused":
