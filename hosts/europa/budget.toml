@@ -7,7 +7,7 @@ reserve = 4        # CPUs never handed out: desktop, terminals, the agents thems
 min = 1
 
 [profiles.long]    # a long run: expected to take more than about an hour; others share the host
-share = 0.25
+share = 0.125      # an eighth of the host's CPUs, so daytime runs stay at 2-4 workers
 reserve = 4
 min = 1
 
