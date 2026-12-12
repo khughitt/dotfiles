@@ -626,23 +626,28 @@ else
 fi
 unset hostkit_cfg_json hostkit_scan_root
 
-if [[ -f "${DOTS_HOME}/hosts/$(hostname)/budget.toml" || -L "${XDG_CONFIG_HOME}/hostkit/budget.toml" ]]; then
-    check_link "${XDG_CONFIG_HOME}/hostkit/budget.toml" "${DOTS_HOME}/hosts/$(hostname)/budget.toml"
-fi
+# The policies setup's hostkit-policy phase links: governor.toml for the job governor,
+# and budget.toml for the host-budget it replaces.
+for hostkit_policy in governor.toml budget.toml; do
+    if [[ -f "${DOTS_HOME}/hosts/$(hostname)/${hostkit_policy}" || -L "${XDG_CONFIG_HOME}/hostkit/${hostkit_policy}" ]]; then
+        check_link "${XDG_CONFIG_HOME}/hostkit/${hostkit_policy}" "${DOTS_HOME}/hosts/$(hostname)/${hostkit_policy}"
+    fi
+done
+unset hostkit_policy
 
 if ! command -v host-budget >/dev/null 2>&1; then
     fail "host-budget is not on PATH"
 else
-    if [[ -f "${XDG_CONFIG_HOME}/hostkit/budget.toml" || -L "${XDG_CONFIG_HOME}/hostkit/budget.toml" ]]; then
-        if host-budget show --interval 0 >/dev/null 2>&1; then
+    if [[ -f "${XDG_CONFIG_HOME}/hostkit/governor.toml" || -L "${XDG_CONFIG_HOME}/hostkit/governor.toml" ]]; then
+        if host-budget show >/dev/null 2>&1; then
             pass "host-budget show"
         else
             fail "host-budget show failed"
         fi
     fi
-    for policy in "${DOTS_HOME}"/hosts/*/budget.toml; do
+    for policy in "${DOTS_HOME}"/hosts/*/governor.toml; do
         [[ -f "$policy" ]] || continue
-        if host-budget show --interval 0 --policy "$policy" >/dev/null 2>&1; then
+        if host-budget check --policy "$policy" >/dev/null 2>&1; then
             pass "host-budget policy: ${policy}"
         else
             fail "host-budget policy invalid: ${policy}"
