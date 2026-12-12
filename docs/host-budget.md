@@ -23,17 +23,18 @@ reads it, and so does `host-governor`, the daemon that divides one CPU ceiling
 between leased long jobs and all other agent work. Titan's source policy puts
 managed sessions and burst jobs in `agents.slice` and leased jobs in
 `jobs.slice`, and names `host-governor.service` as the daemon. Europa's source
-policy runs no governor (`governor = false`): sessions and burst jobs start in
-`background.slice` with the mode's ceiling set at launch, and no lease is
-granted.
+policy serves burst jobs in `background.slice` with the mode's ceiling set at
+launch and a default of four workers in both modes. Session routing requires a
+slice with a finite CPU quota. Europa runs without a governor and grants no
+leases.
 
 The units must be installed and ready before switching policy or enabling shell
 routing. A launch failure reports the missing prerequisite. The unset and zero
 settings use the native launch route. Ordinary terminals remain in their
 existing scopes.
 
-Each policy defines two modes, each in force from its start time until the
-other's, and caps all governed work at 24 CPUs. By day, from 05:00, one session
+The clock switches modes at 05:00 and 23:00. Titan caps governed work at 24
+CPUs. While it enforces, by day one session
 or burst scope may use 8 CPUs, a burst job on a loaded host gets 2 workers, and
 leases may hold 8 CPUs across two jobs. By night, from 23:00, the figures are
 16 CPUs, 4 workers, and 16 CPUs across four jobs. Titan's policy takes 4 CPUs
@@ -50,9 +51,9 @@ with the host's declared sources.
 
 `host-budget run -- COMMAND...` starts a burst job at once in its own scope of
 the burst slice and supplies worker and library thread limits. It is never
-refused for capacity. Its worker count is sized from what other burst work is
-doing when it starts; it is a hint, not a limit, and can differ between
-launches. `env` only prints the exports, so prefer `run`, and inspect
+refused for capacity. A fresh governor snapshot lets it size the worker count
+for the load at launch. Without one the default is the mode's `burst.cpus`.
+The worker count is a hint, not a limit. `env` only prints the exports, so prefer `run`, and inspect
 `run --dry-run -- ...` before a new heavy workload. `run --no-scope` is
 explicit and only valid inside the burst slice. Read CPU capacity with
 `nproc --all`: ordinary `nproc` honours `OMP_NUM_THREADS` and can report one on
@@ -88,10 +89,15 @@ audio-engine or host modification.
 stays linked beside `governor.toml` so that a host returned to that command
 finds its policy.
 
-Titan's policy observes (`enforce = false`): the governor computes and logs the
-limits it would set, applies none and grants no lease, so `agents.slice` keeps
-the 24-CPU quota of its unit file. To verify the managed scopes, read the user
-manager's effective weight and quota and the slice cgroup's `cpu.max` and
-`cpu.stat`. The activation packet kept in private records holds the ordered
-activation commands and the single rollback command, which compares recorded
-post-state, restores the original files and reads back the runtime limits.
+Titan's policy enforces. After successful governor cleanup, the unit files
+give `agents.slice` 16 CPUs and `jobs.slice` 8. In observation mode the governor
+logs proposed limits, leaves the slice quotas in place and grants no leases.
+New scopes launch without a CPU ceiling while observing.
+
+The activation smoke tool reports separate limits, placement and saturation
+verdicts. Run it from a shell outside `agents.slice` during the approved host
+check. It samples one scope at a time and requires enough idle CPUs and slice
+capacity to reach that scope's ceiling. An unqualified sample can be retaken
+when the headroom is available. With the governor stopped, the smoke checks
+the fallback quotas and placement and skips saturation. See the activation
+record for the ordered transition and rollback.
