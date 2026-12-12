@@ -210,7 +210,8 @@ def test_saturation_scopes_run_separately_with_ceiling_plus_two(tmp_path, monkey
         finally:
             active.pop()
 
-    def sample(measured_scope, duration, stopped):
+    def sample(measured_scope, duration, stopped, *, ceiling):
+        assert ceiling == 16
         assert len(active) == 1
         assert measured_scope == scope
         return {"verdict": "pass"}
@@ -357,7 +358,7 @@ def test_sample_stops_on_interrupt(tmp_path, monkeypatch):
     monkeypatch.setattr(smoke.time, "sleep", lambda _duration: None)
     monkeypatch.setattr(smoke, "cpu_stat", lambda _scope: {"usage_usec": 0, "nr_throttled": 0})
     with pytest.raises(InterruptedError):
-        smoke.sample_scope(scope, 2, lambda: True)
+        smoke.sample_scope(scope, 2, lambda: True, ceiling=8)
 
 
 @pytest.mark.parametrize("failed", ["limits", "placement"])
@@ -419,7 +420,7 @@ def test_sample_is_unqualified_if_the_scope_quota_changes(tmp_path, monkeypatch)
     monkeypatch.setattr(smoke, "read_cpu_max", lambda _scope: next(quotas))
     monkeypatch.setattr(smoke.time, "monotonic", lambda: next(times))
     monkeypatch.setattr(smoke, "cpu_stat", lambda _scope: {"usage_usec": 0, "nr_throttled": 0})
-    result = smoke.sample_scope(tmp_path, 2, lambda: False)
+    result = smoke.sample_scope(tmp_path, 2, lambda: False, ceiling=8)
     assert result == {"verdict": "unqualified", "reason": "scope ceiling changed during sampling"}
 
 
@@ -543,3 +544,16 @@ def test_jobs_quota_retry_covers_partial_expiry(tmp_path, monkeypatch, reconcile
     _, _, result = smoke.limit_report(tmp_path / "host-budget", policy, smoke.read_policy(policy), {}, burst, steady)
     assert waits == [5]
     assert result["verdict"] == ("pass" if reconciles else "fail")
+
+
+def test_sample_never_adopts_a_different_initial_ceiling(tmp_path, monkeypatch):
+    smoke = smoke_tool()
+    (tmp_path / "cpu.max").write_text("800000 100000")
+
+    def unexpected(_scope):
+        pytest.fail("sample read usage against a different ceiling")
+
+    monkeypatch.setattr(smoke, "cpu_stat", unexpected)
+    result = smoke.sample_scope(tmp_path, 2, lambda: False, ceiling=16)
+    assert result["verdict"] == "unqualified"
+    assert "ceiling changed" in result["reason"]
