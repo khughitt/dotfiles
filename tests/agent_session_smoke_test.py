@@ -5,6 +5,7 @@ import importlib.util
 import json
 import signal
 import subprocess
+from types import SimpleNamespace
 import sys
 from pathlib import Path
 
@@ -256,7 +257,7 @@ def test_fallback_checks_limits_and_placement_without_saturation(tmp_path, monke
         return {"agents.slice": 16, "jobs.slice": 8}[path.name]
 
     @contextmanager
-    def worker(_budget, _policy, _env, slice_dir, verb, count, _stopped):
+    def worker(_budget, _policy, _env, slice_dir, verb, count, _stopped, *, ceiling=None):
         launched.append((verb, count))
         yield slice_dir / f"{verb}.scope"
 
@@ -397,6 +398,8 @@ def test_worker_readiness_keeps_stopped_governor_warning_out_of_json(tmp_path, m
         '[ "$1" = run ] && [ "$4" = --cpus ] && [ "$5" = 1 ] || exit 64\n'
         "printf '%s\\n' 'host-budget: the governor is stopped' >&2\n"
         f"printf '%s\\n' '{json.dumps({'pid': 42, 'scope': str(scope)})}'\n"
+        "read -r input || exit 0\n"
+        "printf '%s\\n' '{\"workers\":1}'\n"
         "read -r input || exit 0\n",
     )
     budget.chmod(0o755)
@@ -459,3 +462,84 @@ def test_cpu_quota_requires_positive_period_and_preserves_unlimited(tmp_path):
     cpu_max.write_text("800000 0\n")
     with pytest.raises(RuntimeError, match="invalid CPU period"):
         smoke.cpu_quota(tmp_path)
+
+
+@pytest.mark.parametrize(("reported", "agents", "mode"), [
+    ("stopped", 16, "fallback"),
+    ("enforcing", 24, "enforcing"),
+])
+def test_quotas_use_the_user_manager_for_an_inactive_slice(tmp_path, monkeypatch, reported, agents, mode):
+    smoke = smoke_tool()
+    burst, steady = tmp_path / "agents.slice", tmp_path / "jobs.slice"
+    burst.mkdir()
+    (burst / "cpu.max").write_text(f"{agents * 100000} 100000")
+    show = {"state": reported, "mode": "day", "capacity": 24, "withheld": 0,
+            "allowances": 0, "interval": 5, "leases": []}
+    monkeypatch.setattr(smoke, "read_snapshot", lambda *_args: show)
+
+    def read_manager(args, **opts):
+        assert args == ["systemctl", "--user", "show", "-p", "CPUQuotaPerSecUSec", "--value", "jobs.slice"]
+        assert opts["check"] and opts["env"] == {"HOME": str(tmp_path)}
+        return SimpleNamespace(stdout="8s\n")
+
+    monkeypatch.setattr(smoke.subprocess, "run", read_manager)
+    policy = tmp_path / "governor.toml"
+    policy.write_text(GOVERNED_POLICY)
+    state, _, result = smoke.limit_report(tmp_path / "host-budget", policy, smoke.read_policy(policy),
+                                          {"HOME": str(tmp_path)}, burst, steady)
+    assert state == mode
+    assert result["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("quota", ["max 100000", "1600000 100000"])
+def test_saturation_pool_stays_parked_if_fresh_scope_has_wrong_ceiling(tmp_path, monkeypatch, quota):
+    smoke = smoke_tool()
+    burst = tmp_path / "agents.slice"
+    scope = burst / "test.scope"
+    scope.mkdir(parents=True)
+    (scope / "cpu.max").write_text(quota)
+    launched = tmp_path / "started"
+    budget = tmp_path / "host-budget"
+    budget.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' '{json.dumps({'pid': 42, 'scope': str(scope)})}'\n"
+        "read -r command || exit 0\n"
+        f"touch '{launched}'\n",
+    )
+    budget.chmod(0o755)
+    monkeypatch.setattr(smoke, "cgroup_of", lambda _pid: scope)
+    monkeypatch.setattr(smoke.os, "getpriority", lambda *_args: 10)
+    monkeypatch.setattr(smoke, "check_scope", lambda *_args: None)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+    with pytest.raises(RuntimeError, match="expected 8 CPUs"), smoke.worker_scope(
+        budget, tmp_path / "policy", env, burst, "run", 10, lambda: False, ceiling=8,
+    ):
+        pytest.fail("unqualified scope opened the start gate")
+    assert not launched.exists()
+
+
+@pytest.mark.parametrize("reconciles", [True, False])
+def test_jobs_quota_retry_covers_partial_expiry(tmp_path, monkeypatch, reconciles):
+    smoke = smoke_tool()
+    burst, steady = tmp_path / "agents.slice", tmp_path / "jobs.slice"
+    snapshots = iter((7, 4 if reconciles else 7))
+    reads, waits = {}, []
+
+    def show(*_args):
+        reads["withheld"] = next(snapshots)
+        return {"state": "enforcing", "mode": "day", "capacity": 24, "allowances": 0,
+                "withheld": reads["withheld"], "interval": 5, "leases": [{"container": False, "charge": 4}]}
+
+    def quota(path):
+        if path == burst:
+            return 24 - reads["withheld"]
+        return reads["withheld"]
+
+    monkeypatch.setattr(smoke, "read_snapshot", show)
+    monkeypatch.setattr(smoke, "cpu_quota", quota)
+    monkeypatch.setattr(smoke.time, "sleep", waits.append)
+    policy = tmp_path / "governor.toml"
+    policy.write_text(GOVERNED_POLICY)
+    _, _, result = smoke.limit_report(tmp_path / "host-budget", policy, smoke.read_policy(policy), {}, burst, steady)
+    assert waits == [5]
+    assert result["verdict"] == ("pass" if reconciles else "fail")

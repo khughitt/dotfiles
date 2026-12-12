@@ -7,6 +7,7 @@ import json
 import math
 import os
 import pty
+import re
 import select
 import signal
 import subprocess
@@ -20,6 +21,9 @@ CGROUP = Path("/sys/fs/cgroup")
 BURST = "agents.slice"
 STEADY = "jobs.slice"
 TERMINAL_TOKEN = "agent-scope-terminal"
+START_POOL = "start"
+TIMESPAN = re.compile(r"([0-9]+(?:\.[0-9]+)?)(min|ms|us|μs|h|s)")
+TIMESPAN_SECONDS = {"h": 3600, "min": 60, "s": 1, "ms": 1e-3, "us": 1e-6, "μs": 1e-6}
 
 
 def assess_sample(before, after, *, elapsed, quota, period):
@@ -159,7 +163,7 @@ def interrupted(_signal, _frame):
     raise InterruptedError("synthetic workload interrupted")
 
 
-def worker_pool(kind, count):
+def worker_pool(kind, count, ceiling=None):
     scope = cgroup_of(os.getpid())
     if scope.parent.name != BURST:
         raise RuntimeError("worker pool requires a direct agents.slice scope")
@@ -177,6 +181,11 @@ def worker_pool(kind, count):
     signal.signal(signal.SIGALRM, interrupted)
     signal.alarm(45)
     try:
+        print(json.dumps({"pid": os.getpid(), "scope": str(scope)}), flush=True)
+        if sys.stdin.buffer.readline() != (START_POOL + "\n").encode():
+            return
+        if ceiling is not None:
+            checked_ceiling(scope, ceiling)
         signals = {signal.SIGTERM, signal.SIGINT, signal.SIGALRM}
         mask = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
         try:
@@ -191,8 +200,7 @@ def worker_pool(kind, count):
                 children.append(pid)
         finally:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-        print(json.dumps({"pid": os.getpid(), "scope": str(scope), "nice": os.nice(0),
-                          "hints": hints, "workers": children}), flush=True)
+        print(json.dumps({"workers": len(children)}), flush=True)
         sys.stdin.buffer.read(1)
     finally:
         signal.alarm(0)
@@ -242,6 +250,26 @@ def read_cpu_max(scope):
 def cpu_quota(scope):
     quota, period = read_cpu_max(scope)
     return None if quota is None else quota / period
+
+
+def slice_quota(scope, env):
+    try:
+        return cpu_quota(scope)
+    except FileNotFoundError:
+        if scope.is_dir():
+            raise
+    # Inactive slices may have no cgroup until their first unit starts.
+    result = subprocess.run(
+        ["systemctl", "--user", "show", "-p", "CPUQuotaPerSecUSec", "--value", scope.name],
+        env=env, check=True, capture_output=True, text=True, timeout=10,
+    )
+    parts = result.stdout.split()
+    if parts == ["infinity"]:
+        return None
+    spans = [TIMESPAN.fullmatch(part) for part in parts]
+    if not spans or any(span is None for span in spans):
+        raise RuntimeError(f"invalid effective CPU quota for {scope.name}: {result.stdout.strip()!r}")
+    return sum(float(span[1]) * TIMESPAN_SECONDS[span[2]] for span in spans)
 
 
 def same_quota(actual, expected):
@@ -317,6 +345,8 @@ def sample_scope(scope, duration, stopped):
     while time.monotonic() < end:
         if stopped():
             raise InterruptedError("synthetic workload interrupted")
+        if read_cpu_max(scope) != (quota, period):
+            return {"verdict": "unqualified", "reason": "scope ceiling changed during sampling"}
         time.sleep(min(0.1, max(0, end - time.monotonic())))
     after = cpu_stat(scope)
     elapsed = time.monotonic() - start
@@ -343,12 +373,14 @@ def saturation(launch, burst_slice, ceiling, duration, stopped):
 
 
 @contextmanager
-def worker_scope(host_budget, policy, env, slice_dir, verb, workers, stopped):
+def worker_scope(host_budget, policy, env, slice_dir, verb, workers, stopped, *, ceiling=None):
     args = [str(host_budget), verb, "--policy", str(policy)]
     if verb == "run":
         args.extend(("--cpus", "1"))
     args.extend(("--", sys.executable, str(Path(__file__).resolve()), "--pool",
                  "budgeted" if verb == "run" else "unbudgeted", "--workers", str(workers)))
+    if ceiling is not None:
+        args.extend(("--launch-ceiling", str(ceiling)))
     if stopped():
         raise InterruptedError("synthetic workload interrupted")
     child = subprocess.Popen(args, env=env, start_new_session=True, stdin=subprocess.PIPE,
@@ -359,6 +391,15 @@ def worker_scope(host_budget, policy, env, slice_dir, verb, workers, stopped):
         if str(actual_scope) != reading["scope"]:
             raise RuntimeError("worker cgroup changed before measurement")
         check_scope(slice_dir, actual_scope, os.getpriority(os.PRIO_PROCESS, reading["pid"]))
+        if ceiling is not None:
+            checked_ceiling(actual_scope, ceiling)
+        if stopped():
+            raise InterruptedError("synthetic workload interrupted")
+        child.stdin.write(START_POOL + "\n")
+        child.stdin.flush()
+        ready = worker_reading(child, time.monotonic() + 10, stopped)
+        if ready["workers"] != workers:
+            raise RuntimeError(f"{verb} started {ready['workers']} workers, expected {workers}")
         yield actual_scope
     finally:
         cleanup([child])
@@ -380,11 +421,10 @@ def limit_report(host_budget, policy, config, env, burst_slice, steady_slice):
             raise RuntimeError(f"expected enforcing or stopped governor, found {show['state']}")
         mode = config["modes"][show["mode"]]["burst"]
         ceiling = None if state == "fallback" else mode["max_cpus"]
-        quotas = {"agents": cpu_quota(burst_slice), "jobs": cpu_quota(steady_slice)}
+        quotas = {"agents": slice_quota(burst_slice, env), "jobs": slice_quota(steady_slice, env)}
         why = assess_limits(state, {**show, "min_pool": mode["min_pool"]}, quotas["agents"], quotas["jobs"])
-        # Lease expiry can lead the jobs.slice quota reset by one governor interval.
-        if (attempt == 0 and state == "enforcing" and not show["leases"]
-                and why and why.startswith(STEADY)):
+        # Lease expiry can lead the jobs.slice quota update by one governor interval.
+        if attempt == 0 and state == "enforcing" and why and why.startswith(STEADY):
             time.sleep(show["interval"])
             continue
         report = {"verdict": "fail" if why else "pass", "quotas": quotas}
@@ -413,7 +453,7 @@ def smoke(policy, host_budget, duration):
         return stopping
 
     def launch(verb, workers):
-        return worker_scope(host_budget, policy, env, burst_slice, verb, workers, stopped)
+        return worker_scope(host_budget, policy, env, burst_slice, verb, workers, stopped, ceiling=ceiling)
 
     previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
@@ -442,10 +482,11 @@ def main():
     parser.add_argument("--duration", type=int, choices=(2, 30))
     parser.add_argument("--pool", choices=("budgeted", "unbudgeted"), help=argparse.SUPPRESS)
     parser.add_argument("--workers", type=int, default=1, help=argparse.SUPPRESS)
+    parser.add_argument("--launch-ceiling", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     try:
         if args.pool:
-            worker_pool(args.pool, args.workers)
+            worker_pool(args.pool, args.workers, args.launch_ceiling)
             return 0
         if args.policy is None or args.host_budget is None or args.duration is None:
             parser.error("--policy, --host-budget and --duration are required")
