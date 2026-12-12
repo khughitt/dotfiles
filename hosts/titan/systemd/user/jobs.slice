@@ -1,0 +1,8 @@
+[Unit]
+Description=CPU ceiling for leased long jobs
+
+[Slice]
+CPUAccounting=yes
+CPUQuota=800%
+CPUWeight=30
+MemoryAccounting=yes

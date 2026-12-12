@@ -1,0 +1,44 @@
+# titan: 32 logical CPUs (Threadripper 1950X). The policy of host-governor, which divides
+# one CPU ceiling between leased long jobs and all other agent work, by day and by night.
+# Validate an edit with `host-budget check`. Reference: docs/host-budget.md.
+
+governor = true
+# false: the governor computes and logs the limits it would set, applies none and grants
+# no lease, so each slice keeps the quota of its unit file.
+enforce = false
+unit = "host-governor.service"
+
+[slices]
+# Two top-level user slices. Each carries CPUQuota= in its unit file and takes no drop-in:
+# the governor returns a slice to its unit file, which removes every drop-in.
+burst = "agents.slice"   # managed sessions and burst jobs
+steady = "jobs.slice"    # leased jobs
+
+[scope]                  # every scope host-budget starts, in both slices
+nice = 10
+io_class = "best-effort"
+io_level = 7
+
+# A mode is in force from `start` (local time) until the next mode's start.
+[modes.day]
+start = "05:00"
+max_cpus = 24            # the CPUs all governed work may use together
+# cpus: a burst job's workers on a loaded host; max_cpus: the ceiling of one session or
+# burst scope; min_pool: the CPUs burst work keeps whatever is leased.
+burst = { cpus = 2, max_cpus = 8, min_pool = 4 }
+# What leases may hold together, how many may exist, the memory kept free of them, and
+# how long a lease that is not in use lasts.
+steady = { pool_cpus = 8, max_jobs = 2, pool_memory = "64G", memory_headroom = "8G", idle_release = "30m" }
+
+[modes.night]
+start = "23:00"
+max_cpus = 24
+burst = { cpus = 4, max_cpus = 16, min_pool = 4 }
+steady = { pool_cpus = 16, max_jobs = 4, pool_memory = "96G", memory_headroom = "8G", idle_release = "30m" }
+
+# While a process whose name starts with a `match` entry runs (case ignored), `headroom`
+# CPUs come off max_cpus. max_cpus less every headroom must still hold the largest
+# steady.pool_cpus plus burst.min_pool, so the headroom and the night pool change together.
+[consumers.audio]
+match = ["bitwig", "reaper", "ardour"]
+headroom = 4
