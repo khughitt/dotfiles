@@ -335,10 +335,11 @@ def idle_cpus():
     return os.sysconf("SC_NPROCESSORS_ONLN") - busy_seconds / (time.monotonic() - start)
 
 
-def sample_scope(scope, duration, stopped):
+def sample_scope(scope, duration, stopped, *, ceiling):
     quota, period = read_cpu_max(scope)
-    if quota is None:
-        raise RuntimeError(f"{scope} lost its CPU ceiling before sampling")
+    actual = None if quota is None else quota / period
+    if not same_quota(actual, ceiling):
+        return {"verdict": "unqualified", "reason": "scope ceiling changed before sampling"}
     before = cpu_stat(scope)
     start = time.monotonic()
     end = start + duration
@@ -365,7 +366,7 @@ def saturation(launch, burst_slice, ceiling, duration, stopped):
             return {"verdict": "unqualified", "reason": reason, "samples": samples}
         with launch(verb, ceiling + 2) as scope:
             checked_ceiling(scope, ceiling)
-            samples[verb] = sample_scope(scope, duration, stopped)
+            samples[verb] = sample_scope(scope, duration, stopped, ceiling=ceiling)
         if samples[verb]["verdict"] == "over-quota":
             return {"verdict": "over-quota", "samples": samples}
     verdict = "pass" if all(sample["verdict"] == "pass" for sample in samples.values()) else "unqualified"
