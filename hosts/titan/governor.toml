@@ -3,9 +3,8 @@
 # Validate an edit with `host-budget check`. Reference: docs/host-budget.md.
 
 governor = true
-# false: the governor computes and logs the limits it would set, applies none and grants
-# no lease, so each slice keeps the quota of its unit file.
-enforce = false
+# When false, the governor observes without applying limits or granting leases.
+enforce = true
 unit = "host-governor.service"
 
 [slices]

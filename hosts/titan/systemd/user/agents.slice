@@ -3,5 +3,5 @@ Description=CPU ceiling for managed agents and budgeted jobs
 
 [Slice]
 CPUAccounting=yes
-CPUQuota=2400%
+CPUQuota=1600%
 CPUWeight=30
