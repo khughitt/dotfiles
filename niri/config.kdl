@@ -176,6 +176,11 @@ layer-rule {
 }
 
 layer-rule {
+    match namespace="^ohai-toasts$"
+    background-effect { xray false; }
+}
+
+layer-rule {
     match namespace="^dropdown-"
     geometry-corner-radius 0 0 12 12
     shadow { on; }
