@@ -3474,7 +3474,9 @@ EOF
   chmod +x "${relocated_tmp}/lookout/bin/lookout"
 
   mkdir -p "${relocated_tmp}/prism/integrations/niri" "${relocated_tmp}/wali/shell" \
-    "${relocated_tmp}/familiar/bin" "${relocated_tmp}/ohai/ohai/templates/noctalia"
+    "${relocated_tmp}/familiar/bin" "${relocated_tmp}/familiar/integrations/noctalia-plugin" \
+    "${relocated_tmp}/ohai/ohai/templates/noctalia"
+  touch "${relocated_tmp}/familiar/integrations/noctalia-plugin/plugin.toml"
   printf 'prism palette template\n' > "${relocated_tmp}/prism/integrations/niri/noctalia-palette.template"
   printf 'export WALI_FIXTURE=relocated\n' > "${relocated_tmp}/wali/shell/wali.zsh"
   printf 'ohai config template\n' > "${relocated_tmp}/ohai/ohai/templates/noctalia/ohai-config.toml"
@@ -3558,6 +3560,8 @@ EOF
     fail "noctalia-plugins phase did not link prism from relocated prism checkout"
   [[ "$(readlink "${tmp}/data/noctalia/plugins/resource-pressure-alert")" == "${relocated_tmp}/noctalia-resource-alert" ]] || \
     fail "noctalia-plugins phase did not link resource-pressure-alert from relocated checkout"
+  [[ "$(readlink "${tmp}/data/noctalia/plugins/familiar")" == "${relocated_tmp}/familiar/integrations/noctalia-plugin" ]] || \
+    fail "noctalia-plugins phase did not link familiar from relocated familiar checkout"
 
   python3 - "$ext_xdg" <<'PYTHON'
 from pathlib import Path
