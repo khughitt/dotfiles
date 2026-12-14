@@ -1,0 +1,18 @@
+# Familiar's attention coordinator: watches niri, attributes agent attention to
+# workspaces, and publishes the heartbeat the Noctalia familiar plugin and the popup
+# read. Niri starts it (spawn-at-startup in niri/config.kdl) after importing
+# NIRI_SOCKET into the user manager; ending the graphical session stops it.
+# A SIGTERM is a clean stop that Restart=on-failure leaves stopped. The start limit
+# turns a fast crash loop into a failed unit whose stale heartbeat the bar reports.
+[Unit]
+Description=Familiar desktop attention coordinator
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=%E/dotfiles/familiar/bin/familiar-niri watch
+Restart=on-failure
+RestartSec=2
