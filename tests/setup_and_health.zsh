@@ -899,7 +899,8 @@ assert templates["builtin_ids"] == [
 ]
 assert templates["community_ids"] == ["zathura", "bat", "yazi"]
 assert set(templates["user"]) == {
-    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai", "prism"
+    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai",
+    "ohai_toasts", "prism",
 }
 assert templates["user"]["lsd"] == {
     "input_path": "$XDG_CONFIG_HOME/noctalia/templates/lsd.yaml",
