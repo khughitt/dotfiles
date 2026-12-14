@@ -21,7 +21,7 @@ set +e
 zshaddhistory $'echo visible\n'
 normal_status=$?
 set -e
-(( normal_status == 1 )) || fail 'history hook should replace the original entry'
+(( normal_status == 0 )) || fail 'history hook should let zsh save the entry itself'
 
 [[ -f "${HOME}/.zsh_history_ext" ]] || fail 'normal command should create extended history'
 rg -q '^echo visible\|' "${HOME}/.zsh_history_ext" || \
@@ -29,14 +29,40 @@ rg -q '^echo visible\|' "${HOME}/.zsh_history_ext" || \
 [[ "$(stat -c '%a' "${HOME}/.zsh_history_ext")" == 600 ]] || \
   fail 'new extended history should use mode 600'
 
-set +e
 zshaddhistory $'   echo  spaced\n'
-spaced_status=$?
-set -e
-(( spaced_status == 1 )) || fail 'leading-space hook should replace the original entry'
-[[ "$(fc -ln "$HISTCMD")" == 'echo  spaced' ]] || \
-  fail 'normal history should trim only leading whitespace'
 rg -q '^echo  spaced\|' "${HOME}/.zsh_history_ext" || \
   fail 'extended history should trim only leading whitespace'
+
+# Two interactive shells share one history file. While shell A runs a command, shell B
+# records others; A's next command must land above B's lines, not beneath them. The
+# sleeps keep the shells' timestamps a second apart: zsh matches its place in a shared
+# file by timestamp, and lines from one second make it re-read the whole file.
+shared="${tmp}/shared"
+mkdir -p "$shared"
+shell_env=(env -i "PATH=${PATH}" "HOME=${shared}" "HISTFILE=${shared}/.zsh_history")
+
+{
+  print -r -- "source ${(q)repo_root}/shell/history"
+  print -r -- 'sleep 1'
+  for i in {1..18}; do print -r -- "echo other${i}"; done
+} > "${shared}/other.zsh"
+
+{
+  print -r -- "source ${(q)repo_root}/shell/history"
+  print -r -- 'echo before'
+  print -r -- 'sleep 1'
+  print -r -- "${(j: :)${(@q)shell_env}} zsh -fi < ${(q)shared}/other.zsh >/dev/null 2>&1"
+  print -r -- '   echo  target'
+  print -r -- "fc -ln 1 > ${(q)shared}/listing"
+} > "${shared}/main.zsh"
+
+"${shell_env[@]}" zsh -fi < "${shared}/main.zsh" >/dev/null 2>&1
+
+listing=("${(@f)$(<"${shared}/listing")}")
+other_at=${listing[(I)echo other18]}
+target_at=${listing[(I)echo target]}
+(( other_at > 0 )) || fail "shared history did not import the other shell: ${(j:, :)listing}"
+(( target_at > other_at )) || \
+  fail "own command buried beneath the other shell's: ${(j:, :)listing}"
 
 print -- 'history tests passed'
