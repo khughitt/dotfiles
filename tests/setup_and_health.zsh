@@ -870,7 +870,7 @@ test_noctalia_v5_config_contract() {
     XDG_CACHE_HOME="${tmp}/cache" XDG_STATE_HOME="${tmp}/state" \
     noctalia theme --list-templates 2>/dev/null) || \
     fail "Noctalia should list the tracked template registry"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai prism; do
+  for id in glow nvim claude codex lsd fzf fastfetch ohai ohai_toasts prism; do
     print -r -- "$templates" | \
       rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
       fail "missing user template: ${id}"
@@ -905,8 +905,11 @@ assert templates["builtin_ids"] == [
 ]
 assert templates["community_ids"] == ["zathura", "bat", "yazi"]
 assert set(templates["user"]) == {
-    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai",
-    "ohai_toasts", "prism",
+    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai", "ohai_toasts", "prism"
+}, f"unexpected Noctalia user templates: {sorted(templates['user'])}"
+assert templates["user"]["ohai_toasts"] == {
+    "input_path": "$XDG_CONFIG_HOME/dotfiles/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml",
+    "output_path": "$XDG_CONFIG_HOME/ohai-toasts/theme.toml",
 }
 assert templates["user"]["lsd"] == {
     "input_path": "$XDG_CONFIG_HOME/noctalia/templates/lsd.yaml",
@@ -2381,7 +2384,7 @@ test_noctalia_v5_config_is_installed_and_validated() {
     XDG_STATE_HOME="${tmp}/state" \
     noctalia theme --list-templates 2>/dev/null) || \
     fail "Noctalia should load the installed template config"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai prism; do
+  for id in glow nvim claude codex lsd fzf fastfetch ohai ohai_toasts prism; do
     print -r -- "$templates" | \
       rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
       fail "Noctalia should register the ${id} user template"
@@ -3475,11 +3478,13 @@ EOF
 
   mkdir -p "${relocated_tmp}/prism/integrations/niri" "${relocated_tmp}/wali/shell" \
     "${relocated_tmp}/familiar/bin" "${relocated_tmp}/familiar/integrations/noctalia-plugin" \
-    "${relocated_tmp}/ohai/ohai/templates/noctalia"
+    "${relocated_tmp}/ohai/ohai/templates/noctalia" \
+    "${relocated_tmp}/ohai/toasts/templates/noctalia"
   touch "${relocated_tmp}/familiar/integrations/noctalia-plugin/plugin.toml"
   printf 'prism palette template\n' > "${relocated_tmp}/prism/integrations/niri/noctalia-palette.template"
   printf 'export WALI_FIXTURE=relocated\n' > "${relocated_tmp}/wali/shell/wali.zsh"
   printf 'ohai config template\n' > "${relocated_tmp}/ohai/ohai/templates/noctalia/ohai-config.toml"
+  printf 'ohai toasts theme template\n' > "${relocated_tmp}/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml"
 
   mkdir -p "${relocated_tmp}/cats checkout/.venv/bin"
   cat > "${relocated_tmp}/cats checkout/.venv/bin/cats" <<'EOF'
@@ -3571,7 +3576,11 @@ import tomllib
 config = Path(sys.argv[1])
 with (config / "noctalia/templates.toml").open("rb") as stream:
     templates = tomllib.load(stream)["theme"]["templates"]["user"]
-for name, expected in (("prism", "prism palette template"), ("ohai", "ohai config template")):
+for name, expected in (
+    ("prism", "prism palette template"),
+    ("ohai", "ohai config template"),
+    ("ohai_toasts", "ohai toasts theme template"),
+):
     source = Path(templates[name]["input_path"].replace("$XDG_CONFIG_HOME", str(config)))
     assert source.read_text().strip() == expected, f"Noctalia did not find the relocated {name} template"
 PYTHON
