@@ -25,7 +25,7 @@ order = ["default"]
 background_opacity = 0.93
 center = ["active_window"]
 end = ["tray", "battery", "notifications", "output_volume", "khughitt/prism:widget", "khughitt/wali-panel:widget", "clock"]
-start = ["workspaces", "cpu", "ram"]
+start = ["khughitt/familiar:workspaces", "cpu", "ram"]
 
 [desktop_widgets]
 enabled = false
