@@ -641,7 +641,7 @@ function link_familiar_checkout() {
 function apply_graphical_manifest() {
     local prism_template="${PRISM_ROOT}/integrations/niri/noctalia-palette.template"
     if [[ -n "${OHAI_ROOT:-}" &&
-        ( "$OHAI_ROOT" != /* || ! -r "$OHAI_ROOT/ohai/templates/noctalia/ohai-config.toml" ) ]]; then
+        ( "$OHAI_ROOT" != /* || ! -r "$OHAI_ROOT/toasts/templates/noctalia/ohai-toasts-theme.toml" ) ]]; then
         echo "OHAI_ROOT must be an absolute Ohai checkout with its Noctalia template" >&2
         return 1
     fi
