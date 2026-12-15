@@ -124,7 +124,7 @@ spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ghci"
 // spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "dashboard"
 // spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "mindful"
 // spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ipython"
-spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -d \"$ohai/toasts\" ]; then exec qs -d -p \"$ohai/toasts\"; fi"
+spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -f \"$ohai/src/shell.qml\" ]; then exec qs -d -p \"$ohai/src/shell.qml\"; fi"
 
 // Familiar's attention coordinator (familiar-niri watch) runs as a supervised user unit
 // (systemd/user/familiar-attention.service) that restarts it on failure; niri has
