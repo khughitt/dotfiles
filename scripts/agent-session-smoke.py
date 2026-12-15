@@ -253,22 +253,30 @@ def cpu_quota(scope):
 
 
 def slice_quota(scope, env):
-    try:
-        return cpu_quota(scope)
-    except FileNotFoundError:
-        if scope.is_dir():
-            raise
-    # Inactive slices may have no cgroup until their first unit starts.
+    # A stopped slice may leave a detached cgroup with its old quota.
+    fields = ("ActiveState", "ControlGroup", "CPUQuotaPerSecUSec")
     result = subprocess.run(
-        ["systemctl", "--user", "show", "-p", "CPUQuotaPerSecUSec", "--value", scope.name],
+        ["systemctl", "--user", "show", "-p", ",".join(fields), scope.name],
         env=env, check=True, capture_output=True, text=True, timeout=10,
     )
-    parts = result.stdout.split()
+    state = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    missing = [field for field in fields if field not in state]
+    if missing:
+        raise RuntimeError(f"the user manager did not report {', '.join(missing)} for {scope.name}")
+    group = state["ControlGroup"]
+    if state["ActiveState"] == "active" and group and CGROUP / group.lstrip("/") == scope:
+        try:
+            return cpu_quota(scope)
+        except FileNotFoundError:
+            # The group was pruned after show or has no CPU controller.
+            pass
+    quota = state["CPUQuotaPerSecUSec"]
+    parts = quota.split()
     if parts == ["infinity"]:
         return None
     spans = [TIMESPAN.fullmatch(part) for part in parts]
     if not spans or any(span is None for span in spans):
-        raise RuntimeError(f"invalid effective CPU quota for {scope.name}: {result.stdout.strip()!r}")
+        raise RuntimeError(f"invalid effective CPU quota for {scope.name}: {quota!r}")
     return sum(float(span[1]) * TIMESPAN_SECONDS[span[2]] for span in spans)
 
 
@@ -356,12 +364,12 @@ def sample_scope(scope, duration, stopped, *, ceiling):
     return assess_sample(before, after, elapsed=elapsed, quota=quota, period=period)
 
 
-def saturation(launch, burst_slice, ceiling, duration, stopped):
+def saturation(launch, burst_slice, ceiling, duration, stopped, env):
     samples = {}
     for verb in ("session", "run"):
         if stopped():
             raise InterruptedError("synthetic workload interrupted")
-        reason = headroom(ceiling, cpu_quota(burst_slice), idle_cpus())
+        reason = headroom(ceiling, slice_quota(burst_slice, env), idle_cpus())
         if reason:
             return {"verdict": "unqualified", "reason": reason, "samples": samples}
         with launch(verb, ceiling + 2) as scope:
@@ -467,7 +475,7 @@ def smoke(policy, host_budget, duration):
             result["placement"] = {"verdict": "fail", "reason": str(error)}
         if ceiling is not None and all(result[key]["verdict"] == "pass" for key in ("limits", "placement")):
             try:
-                result["saturation"] = saturation(launch, burst_slice, ceiling, duration, stopped)
+                result["saturation"] = saturation(launch, burst_slice, ceiling, duration, stopped, env)
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
                 result["saturation"] = {"verdict": "fail", "reason": str(error)}
         return result
