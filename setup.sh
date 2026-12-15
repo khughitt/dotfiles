@@ -43,6 +43,7 @@ VALID_PHASES=(
     shell
     graphical-config
     common-config
+    hostkit-policy
     systemd
     kitty
     lookout
@@ -803,11 +804,6 @@ function setup_common_config_links() {
     local fzf_theme
     apply_manifest "${DOTS_HOME}/install.toml"
 
-    if [[ -f "${DOTS_HOME}/hosts/$(hostname)/budget.toml" ]]; then
-        ensure_dir "${XDG_CONFIG_HOME}/hostkit"
-        ln_s "${DOTS_HOME}/hosts/$(hostname)/budget.toml" "${XDG_CONFIG_HOME}/hostkit/budget.toml"
-    fi
-
     fzf_theme="${XDG_CACHE_HOME:-${HOME}/.cache}/noctalia/fzf.conf"
     ensure_dir "${fzf_theme%/*}"
     [[ -e "$fzf_theme" ]] || run touch "$fzf_theme"
@@ -818,6 +814,21 @@ function setup_common_config_links() {
         "${XDG_CONFIG_HOME}/opencode" \
         "${XDG_CONFIG_HOME}/opencode.local" \
         "${HOME}/.cache/noctalia/nvim-glass/current/opencode-theme.json"
+}
+
+# The host's hostkit policies and nothing else, so that `--only hostkit-policy` links
+# a new policy on a running host without touching any other state. governor.toml is
+# the job governor's policy; budget.toml is the policy of the host-budget it replaces.
+# Each is linked when the host directory has it.
+function setup_hostkit_policy_links() {
+    phase "Hostkit policy links"
+    local host_dir policy
+    host_dir="${DOTS_HOME}/hosts/$(hostname)"
+
+    for policy in governor.toml budget.toml; do
+        [[ -f "${host_dir}/${policy}" ]] || continue
+        ln_s "${host_dir}/${policy}" "${XDG_CONFIG_HOME}/hostkit/${policy}"
+    done
 }
 
 function setup_systemd_user_units() {
@@ -1017,6 +1028,7 @@ run_phase external-clones setup_external_clones
 run_phase shell setup_shell_links
 run_phase graphical-config setup_graphical_config_links
 run_phase common-config setup_common_config_links
+run_phase hostkit-policy setup_hostkit_policy_links
 run_phase systemd setup_systemd_user_units
 run_phase kitty setup_kitty_overrides
 run_phase lookout setup_lookout

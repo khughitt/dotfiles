@@ -1,5 +1,6 @@
 """Exercise interactive shell routing with harmless stand-ins for the launchers."""
 
+import configparser
 import json
 import os
 import pty
@@ -163,16 +164,56 @@ def test_titan_drift_compares_the_unit_policy_and_opt_in(tmp_path):
     argv = [drift, str(host), "--host", "titan", "--root", str(tmp_path / "installed")]
     check = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=15)
     assert check.returncode == 0, check.stderr + check.stdout
-    assert check.stdout.count("ok ") == 3
-    policy = tomllib.loads((host / "budget.toml").read_text())["scope"]
-    assert policy["slice"] == "agents.slice" and policy["require_quota"] is True
-    assert policy["nice"] == 10
+    assert check.stdout.count("ok ") == len(manifest["file"]) + len(manifest["block"])
+    policy = tomllib.loads((host / "governor.toml").read_text())
+    assert policy["slices"]["burst"] == "agents.slice"
+    assert policy["scope"]["nice"] == 10
     unit = host / "systemd/user/agents.slice"
     installed = tmp_path / "installed" / env["HOME"].lstrip("/") / ".config/systemd/user/agents.slice"
     installed.write_text(unit.read_text().replace("CPUQuota=2400%\n", ""))
     check = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=15)
     assert check.returncode == 1
     assert "drift" in check.stdout and "agents.slice" in check.stdout
+
+
+def unit_file(name):
+    """A titan user unit's settings by section, as systemd reads them: keys keep their case."""
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str
+    parser.read_string((ROOT / "hosts/titan/systemd/user" / name).read_text())
+    return parser
+
+
+def test_titan_governor_policy_names_unit_and_both_slices_and_is_observe_only():
+    units = ROOT / "hosts/titan/systemd/user"
+    policy = tomllib.loads((ROOT / "hosts/titan/governor.toml").read_text())
+    assert policy["governor"] is True
+    assert policy["enforce"] is False
+    assert policy["unit"] == "host-governor.service"
+    assert policy["slices"] == {"burst": "agents.slice", "steady": "jobs.slice"}
+    assert policy["scope"]["nice"] == 10
+    assert (units / policy["unit"]).is_file()
+    for name in policy["slices"].values():
+        # The governor reverts a slice to its unit file: the quota is set there, never in a drop-in.
+        assert unit_file(name)["Slice"]["CPUQuota"].endswith("%"), name
+        assert not (units / f"{name}.d").exists(), name
+    assert unit_file("jobs.slice")["Slice"]["CPUQuota"] == "800%"
+
+
+def test_governor_service_start_limit_is_in_the_unit_section():
+    unit = unit_file("host-governor.service")
+    # systemd reads the start limit in [Unit] only, and ignores it in [Service].
+    assert unit["Unit"]["StartLimitIntervalSec"] == "60"
+    assert unit["Unit"]["StartLimitBurst"] == "3"
+    assert not [key for key in unit["Service"] if key.startswith("StartLimit")]
+    assert dict(unit["Service"]) == {
+        "Type": "notify", "NotifyAccess": "main",
+        "ExecStart": "%h/.local/bin/host-governor",
+        "ExecStopPost": "%h/.local/bin/host-governor cleanup",
+        "WatchdogSec": "30", "Restart": "on-failure", "RestartSec": "5",
+        "Slice": "background.slice",
+    }
+    assert dict(unit["Install"]) == {"WantedBy": "default.target"}
 
 
 def run_on_terminal(shell, name, **kwargs):
