@@ -126,12 +126,12 @@ spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ghci"
 // spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ipython"
 spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -d \"$ohai\" ]; then exec qs -p \"$ohai/ohai/shell.qml\"; fi"
 spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -d \"$ohai\" ]; then exec node \"$ohai/bin/ohai-mcp\"; fi"
+spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -d \"$ohai/toasts\" ]; then exec qs -d -p \"$ohai/toasts\"; fi"
 
-// Replaces `ohai-status reset`, whose binary is deleted — familiar owns agent state now.
-// Retained workspace-awareness feed: niri-windows.json maps windows to workspaces and
-// resyncs on every window/workspace event and every change to agents.json. A SessionStart
-// hook cannot follow later moves; if the watcher dies, this feed goes stale.
-spawn-sh-at-startup "exec \"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/familiar/bin/familiar-niri\" watch"
+// Familiar's attention coordinator (familiar-niri watch) runs as a supervised user unit
+// (systemd/user/familiar-attention.service) that restarts it on failure; niri has
+// imported NIRI_SOCKET into the user manager before it runs startup commands.
+spawn-at-startup "systemctl" "--user" "start" "familiar-attention.service"
 spawn-sh-at-startup "exec qs -d -p \"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/familiar/integrations/niri-desktop\""
 
 prefer-no-csd
@@ -171,6 +171,11 @@ blur {
 
 layer-rule {
     match namespace=r#"^noctalia-(bar-[^"]+|notification|dock|panel|attached-panel|osd)$"#
+    background-effect { xray false; }
+}
+
+layer-rule {
+    match namespace="^ohai-toasts$"
     background-effect { xray false; }
 }
 

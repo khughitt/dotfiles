@@ -110,7 +110,8 @@ fi
 if [[ $# -eq 3 && "$1" == msg && "$2" == plugins && "$3" == list ]]; then
   printf '%s\n' "${NOCTALIA_PLUGIN_LIST:-khughitt/wali-panel [local] 1.0.0 enabled requires walictl
 khughitt/prism [local] 1.0.0 enabled requires prism, qs
-khughitt/resource-pressure-alert [local] 1.0.0 enabled}"
+khughitt/resource-pressure-alert [local] 1.0.0 enabled
+khughitt/familiar [local] 0.1.0 enabled requires familiar}"
   exit "${NOCTALIA_PLUGIN_LIST_STATUS:-0}"
 fi
 if [[ $# -ge 2 && "$1" == config && "$2" == validate ]]; then
@@ -330,6 +331,10 @@ seed_external_checkouts() {
   if [[ "${RESOURCE_ALERT_SOURCE_PRESENT:-true}" == true ]]; then
     mkdir -p "${tmp}/home/d/noctalia-resource-alert"
     touch "${tmp}/home/d/noctalia-resource-alert/plugin.toml"
+  fi
+  if [[ "${FAMILIAR_PLUGIN_SOURCE_PRESENT:-true}" == true ]]; then
+    mkdir -p "${tmp}/home/d/familiar/integrations/noctalia-plugin"
+    touch "${tmp}/home/d/familiar/integrations/noctalia-plugin/plugin.toml"
   fi
   if [[ "${OPS_SOURCE_PRESENT:-true}" == true ]]; then
     # the systemd phase links obs-index.service and obs-index.timer out of the
@@ -616,6 +621,7 @@ hostkit = "${tmp}/home/d/hostkit"
 wali = "${tmp}/home/d/wali"
 prism = "${tmp}/home/d/prism"
 pressure = "${tmp}/home/d/noctalia-resource-alert"
+fam = "${tmp}/home/d/familiar"
 ops = "${tmp}/home/d/ops"
 look = "${tmp}/home/d/lookout"
 EOF
@@ -871,7 +877,7 @@ test_noctalia_v5_config_contract() {
     XDG_CACHE_HOME="${tmp}/cache" XDG_STATE_HOME="${tmp}/state" \
     noctalia theme --list-templates 2>/dev/null) || \
     fail "Noctalia should list the tracked template registry"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai prism; do
+  for id in glow nvim claude codex lsd fzf fastfetch ohai ohai_toasts prism; do
     print -r -- "$templates" | \
       rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
       fail "missing user template: ${id}"
@@ -893,7 +899,7 @@ assert config["hooks"]["wallpaper_changed"] == [
     '~/bin/prism context wallpaper "$NOCTALIA_WALLPAPER_PATH"',
     "~/bin/walictl observe",
 ]
-assert config["bar"]["default"]["start"] == ["workspaces", "cpu", "ram"]
+assert config["bar"]["default"]["start"] == ["khughitt/familiar:workspaces", "cpu", "ram"]
 assert config["bar"]["default"]["center"] == ["active_window"]
 assert config["bar"]["default"]["end"] == [
     "tray", "battery", "notifications", "output_volume",
@@ -906,7 +912,11 @@ assert templates["builtin_ids"] == [
 ]
 assert templates["community_ids"] == ["zathura", "bat", "yazi"]
 assert set(templates["user"]) == {
-    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai", "prism"
+    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai", "ohai_toasts", "prism"
+}, f"unexpected Noctalia user templates: {sorted(templates['user'])}"
+assert templates["user"]["ohai_toasts"] == {
+    "input_path": "$XDG_CONFIG_HOME/dotfiles/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml",
+    "output_path": "$XDG_CONFIG_HOME/ohai-toasts/theme.toml",
 }
 assert templates["user"]["lsd"] == {
     "input_path": "$XDG_CONFIG_HOME/noctalia/templates/lsd.yaml",
@@ -1192,7 +1202,7 @@ test_setup_link_only_creates_expected_links_without_external_clones() {
   [[ "$(readlink "${tmp}/config/systemd/user/niri.service.d/stop-timeout.conf")" == \
       "${repo_root}/systemd/user/niri.service.d/stop-timeout.conf" ]] || \
     fail "expected niri stop-timeout override to point into the repository"
-  for unit in familiar-reap.service familiar-reap.timer nm-wired-autoconnect.service; do
+  for unit in familiar-reap.service familiar-reap.timer familiar-attention.service nm-wired-autoconnect.service; do
     [[ -L "${tmp}/config/systemd/user/${unit}" ]] || \
       fail "expected linked ${unit}"
     [[ "$(readlink "${tmp}/config/systemd/user/${unit}")" == \
@@ -1320,11 +1330,13 @@ test_noctalia_plugin_phase_links_and_enables_exact_ids() {
   [[ -f "${tmp}/data/noctalia/plugins/wali-panel/plugin.toml" ]]
   [[ -f "${tmp}/data/noctalia/plugins/prism/plugin.toml" ]]
   [[ -f "${tmp}/data/noctalia/plugins/resource-pressure-alert/plugin.toml" ]]
+  [[ "$(readlink "${tmp}/data/noctalia/plugins/familiar")" == "${tmp}/home/d/familiar/integrations/noctalia-plugin" ]] || \
+    fail "familiar plugin link must point at the familiar checkout's Noctalia plugin"
   [[ ! -e "${tmp}/data/noctalia/plugins/wali-panel/manifest.json" ]]
   [[ ! -e "${tmp}/data/noctalia/plugins/prism/manifest.json" ]]
   [[ ! -e "${tmp}/data/noctalia/plugins/resource-pressure-alert/manifest.json" ]]
-  [[ "$(<"$log")" == $'msg plugins enable khughitt/wali-panel\nmsg plugins enable khughitt/prism\nmsg plugins enable khughitt/resource-pressure-alert' ]] || \
-    fail "plugin phase did not issue the three exact enable calls"
+  [[ "$(<"$log")" == $'msg plugins enable khughitt/wali-panel\nmsg plugins enable khughitt/prism\nmsg plugins enable khughitt/resource-pressure-alert\nmsg plugins enable khughitt/familiar' ]] || \
+    fail "plugin phase did not issue the four exact enable calls: $(<"$log")"
 }
 
 test_default_setup_does_not_require_live_noctalia() {
@@ -1362,6 +1374,8 @@ EOF
     fail "default setup did not say the plugins are linked but not enabled: ${output}"
   [[ -L "${tmp}/data/noctalia/plugins/resource-pressure-alert" && "$output" == *"noctalia msg plugins enable khughitt/resource-pressure-alert"* ]] || \
     fail "offline setup must link resource alerts and name pending activation"
+  [[ -L "${tmp}/data/noctalia/plugins/familiar" && "$output" == *"noctalia msg plugins enable khughitt/familiar"* ]] || \
+    fail "offline setup must link the familiar plugin and name pending activation: ${output}"
 }
 
 test_noctalia_plugin_phase_fails_when_ipc_is_unavailable() {
@@ -1420,6 +1434,82 @@ test_noctalia_plugin_phase_requires_resource_source() {
   (( exit_status != 0 )) || fail "plugin setup accepted missing resource alert source"
   [[ "$output" == *"Link source does not exist"* && "$output" == *"d/noctalia-resource-alert"* ]] || \
     fail "plugin setup did not name the missing resource source: ${output}"
+}
+
+test_noctalia_plugin_phase_requires_familiar_source() {
+  local tmp output exit_status
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  set +e
+  output=$(FAMILIAR_PLUGIN_SOURCE_PRESENT=false run_setup "$tmp" --link-only \
+    --only noctalia-plugins 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "plugin setup accepted a missing familiar plugin source"
+  [[ "$output" == *"Link source does not exist"* && "$output" == *"d/familiar/integrations/noctalia-plugin"* ]] || \
+    fail "plugin setup did not name the missing familiar plugin source: ${output}"
+}
+
+test_familiar_plugin_health_failures() {
+  local tmp output exit_status defect plugin
+  for defect in wrong-link missing-manifest disabled; do
+    tmp=$(make_tmpdir)
+    register_tmp_cleanup "$tmp"
+    mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+    prepare_health_fixture "$tmp"
+    plugin="${tmp}/data/noctalia/plugins/familiar"
+    case "$defect" in
+      wrong-link)
+        mkdir -p "${tmp}/elsewhere"
+        touch "${tmp}/elsewhere/plugin.toml"
+        ln -sfn "${tmp}/elsewhere" "$plugin" ;;
+      missing-manifest)
+        rm "${tmp}/home/d/familiar/integrations/noctalia-plugin/plugin.toml" ;;
+    esac
+    set +e
+    if [[ "$defect" == disabled ]]; then
+      output=$(NOCTALIA_PLUGIN_LIST=$'khughitt/wali-panel [local] 1 enabled\nkhughitt/prism [local] 1 enabled\nkhughitt/resource-pressure-alert [local] 1 enabled\nkhughitt/familiar [local] 0.1.0 disabled' run_health "$tmp" --skip-systemd 2>&1)
+    else
+      output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
+    fi
+    exit_status=$?
+    set -e
+    (( exit_status != 0 )) || fail "health accepted familiar plugin ${defect}"
+    case "$defect" in
+      wrong-link) [[ "$output" == *"wrong link target"* && "$output" == *"familiar"* ]] || fail "$output" ;;
+      missing-manifest) [[ "$output" == *"missing or stale Noctalia plugin manifest: familiar"* ]] || fail "$output" ;;
+      disabled) [[ "$output" == *"Noctalia plugin not enabled: khughitt/familiar"* ]] || fail "$output" ;;
+    esac
+  done
+}
+
+test_familiar_attention_unit_is_supervised_and_started_by_niri() {
+  local unit="${repo_root}/systemd/user/familiar-attention.service"
+  local niri="${repo_root}/niri/config.kdl"
+  [[ -f "$unit" ]] || fail "missing familiar-attention unit"
+  python3 - "$unit" <<'PY2'
+import configparser, sys
+cp = configparser.ConfigParser(strict=True, interpolation=None)
+cp.optionxform = str
+cp.read(sys.argv[1])
+unit, service = dict(cp["Unit"]), dict(cp["Service"])
+assert unit["PartOf"] == "graphical-session.target", unit
+assert unit["After"] == "graphical-session.target", unit
+assert unit["StartLimitIntervalSec"] == "60", unit
+assert unit["StartLimitBurst"] == "5", unit
+assert service["Type"] == "exec", service
+assert service["ExecStart"] == "%E/dotfiles/familiar/bin/familiar-niri watch", service
+assert service["Restart"] == "on-failure", service
+assert service["RestartSec"] == "2", service
+assert "Install" not in cp, "niri starts the unit; it must not be enabled"
+PY2
+  rg -q -F 'spawn-at-startup "systemctl" "--user" "start" "familiar-attention.service"' "$niri" || \
+    fail "niri does not start the supervised familiar-attention unit"
+  ! rg -q '^\s*spawn.*familiar-niri' "$niri" || \
+    fail "niri still starts an unsupervised familiar-niri watcher"
+  rg -q -F 'familiar/integrations/niri-desktop' "$niri" || \
+    fail "niri no longer starts the familiar popup renderer"
 }
 
 test_resource_alert_health_failures() {
@@ -2300,7 +2390,7 @@ test_noctalia_v5_config_is_installed_and_validated() {
     XDG_STATE_HOME="${tmp}/state" \
     noctalia theme --list-templates 2>/dev/null) || \
     fail "Noctalia should load the installed template config"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai prism; do
+  for id in glow nvim claude codex lsd fzf fastfetch ohai ohai_toasts prism; do
     print -r -- "$templates" | \
       rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
       fail "Noctalia should register the ${id} user template"
@@ -3530,10 +3620,14 @@ EOF
   chmod +x "${relocated_tmp}/lookout/bin/lookout"
 
   mkdir -p "${relocated_tmp}/prism/integrations/niri" "${relocated_tmp}/wali/shell" \
-    "${relocated_tmp}/familiar/bin" "${relocated_tmp}/ohai/ohai/templates/noctalia"
+    "${relocated_tmp}/familiar/bin" "${relocated_tmp}/familiar/integrations/noctalia-plugin" \
+    "${relocated_tmp}/ohai/ohai/templates/noctalia" \
+    "${relocated_tmp}/ohai/toasts/templates/noctalia"
+  touch "${relocated_tmp}/familiar/integrations/noctalia-plugin/plugin.toml"
   printf 'prism palette template\n' > "${relocated_tmp}/prism/integrations/niri/noctalia-palette.template"
   printf 'export WALI_FIXTURE=relocated\n' > "${relocated_tmp}/wali/shell/wali.zsh"
   printf 'ohai config template\n' > "${relocated_tmp}/ohai/ohai/templates/noctalia/ohai-config.toml"
+  printf 'ohai toasts theme template\n' > "${relocated_tmp}/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml"
 
   mkdir -p "${relocated_tmp}/cats checkout/.venv/bin"
   cat > "${relocated_tmp}/cats checkout/.venv/bin/cats" <<'EOF'
@@ -3614,6 +3708,8 @@ EOF
     fail "noctalia-plugins phase did not link prism from relocated prism checkout"
   [[ "$(readlink "${tmp}/data/noctalia/plugins/resource-pressure-alert")" == "${relocated_tmp}/noctalia-resource-alert" ]] || \
     fail "noctalia-plugins phase did not link resource-pressure-alert from relocated checkout"
+  [[ "$(readlink "${tmp}/data/noctalia/plugins/familiar")" == "${relocated_tmp}/familiar/integrations/noctalia-plugin" ]] || \
+    fail "noctalia-plugins phase did not link familiar from relocated familiar checkout"
 
   python3 - "$ext_xdg" <<'PYTHON'
 from pathlib import Path
@@ -3623,7 +3719,11 @@ import tomllib
 config = Path(sys.argv[1])
 with (config / "noctalia/templates.toml").open("rb") as stream:
     templates = tomllib.load(stream)["theme"]["templates"]["user"]
-for name, expected in (("prism", "prism palette template"), ("ohai", "ohai config template")):
+for name, expected in (
+    ("prism", "prism palette template"),
+    ("ohai", "ohai config template"),
+    ("ohai_toasts", "ohai toasts theme template"),
+):
     source = Path(templates[name]["input_path"].replace("$XDG_CONFIG_HOME", str(config)))
     assert source.read_text().strip() == expected, f"Noctalia did not find the relocated {name} template"
 PYTHON
@@ -3861,6 +3961,9 @@ test_noctalia_plugin_phase_fails_when_ipc_is_unavailable
 test_noctalia_plugin_phase_requires_prism_source
 test_noctalia_plugin_phase_requires_wali_source
 test_noctalia_plugin_phase_requires_resource_source
+test_noctalia_plugin_phase_requires_familiar_source
+test_familiar_plugin_health_failures
+test_familiar_attention_unit_is_supervised_and_started_by_niri
 test_resource_alert_health_failures
 test_dotfiles_health_skips_prism_when_unconfigured
 test_dotfiles_health_fails_missing_noctalia_config
