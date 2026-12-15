@@ -3,7 +3,7 @@
 Type: guide; document types 1. Each `hosts/<host>/` directory records tuning,
 inspection and restoration for that host, and `bin/` carries the host commands that
 read it. See [host setup](setup.md) for installing the dotfiles and
-[host CPU budget](host-budget.md) for the budget policy and agent scopes.
+[host CPU budget](host-budget.md) for the job-governor policy and agent scopes.
 
 - `adopted.toml`: the files and blocks whose source of truth is that host directory.
   `just drift` (read-only) compares each with its installed copy and prints `ok`,
@@ -15,8 +15,11 @@ read it. See [host setup](setup.md) for installing the dotfiles and
 - `blocks/`: adopted blocks of shared files. The installed file carries the block
   between `# >>> <marker> >>>` and `# <<< <marker> <<<`; only the block is tracked
   and compared, and the rest of the file stays out of this repository.
-- `budget.toml`: the host's CPU-budget policy, linked to
-  `~/.config/hostkit/budget.toml` for `host-budget`.
+- `governor.toml`: the host's job-governor policy, linked to
+  `~/.config/hostkit/governor.toml` for `host-budget` and `host-governor` by the
+  `hostkit-policy` phase of setup.
+- `budget.toml`: the policy of the grant-counting `host-budget` that the governor
+  replaces, linked to `~/.config/hostkit/budget.toml` by the same phase.
 - `inventory.md`: a Source index mapping each relevant source to the settings it
   affects, then one section per setting: value, mechanism, provenance, persistence,
   previous and default values, and the restoration steps. Every section follows
@@ -46,6 +49,50 @@ writeback tuning. See [titan's inventory](../hosts/titan/inventory.md) for
 current settings and restoration steps.
 
 Reinsert a block between its markers by hand, then confirm it with `just drift`.
+
+## Job governor units
+
+`hosts/titan/systemd/user/` carries the three units of
+[the job governor](host-budget.md): `agents.slice` and `jobs.slice`, the two
+slices `governor.toml` names, and `host-governor.service`, the daemon. Each is
+installed by copy, followed by `systemctl --user daemon-reload`. A copied
+service runs only once it is enabled
+(`systemctl --user enable --now host-governor.service`), a persistent host
+change that needs its own approval.
+
+- Each slice carries its `CPUQuota=` in the unit file itself and takes no
+  drop-in. The governor returns a slice to its unit file with
+  `systemctl --user revert`, which deletes the unit's drop-ins, and it refuses
+  to start while a slice it governs has no `CPUQuota=` in its unit file or has a
+  drop-in of its own outside `/run`.
+- The unit files' quotas are the fallback: what holds while no governor sets
+  limits. `jobs.slice` carries 800%. `agents.slice` carries what the policy's
+  `enforce` setting needs. Under an enforcing policy that is 1600%, so that the
+  two total the 24-CPU ceiling: 16 + 8. Under an observing policy the governor
+  sets no limit and grants no lease, `jobs.slice` stays empty, and
+  `agents.slice` carries 2400%.
+- The fallback holds only once the cleanup has succeeded. Limits the governor
+  set at run time stay on the slices and scopes after the daemon is gone, until
+  `host-governor cleanup` returns them to the unit files. The service runs it
+  after every exit, clean or not (`ExecStopPost=`), and a starting daemon runs
+  it before its first loop. After a cleanup that exits 1 (the saved names are
+  lost, a slice has a drop-in or no `CPUQuota=`, or a limit did not read back),
+  limits the governor applied can still be in force. `host-governor reset`
+  stops the unit, runs the same cleanup and exits 0 only when each slice reads
+  its unit file's value.
+- `WatchdogSec=30` ends a daemon that stops looping, and `Restart=on-failure`
+  starts it again five seconds after any failure.
+- The start limit (`StartLimitIntervalSec=60` and `StartLimitBurst=3`, in
+  `[Unit]`) bounds rapid starts only. systemd allows three starts of any kind in
+  60 seconds and refuses a fourth, so a daemon that refuses at once (an invalid
+  policy, lost names, names that differ from the saved ones) stops being
+  restarted after about 15 seconds and the unit stays failed. It does not bound
+  repeated hangs: watchdog timeouts come at least 35 seconds apart and never
+  reach the limit, so a daemon that hangs every time is restarted without end.
+- A unit that hit the start limit refuses a new start inside that interval.
+  Resolve the cause, then run
+  `systemctl --user reset-failed host-governor.service` before
+  `systemctl --user start host-governor.service`.
 
 ## Running an experiment
 

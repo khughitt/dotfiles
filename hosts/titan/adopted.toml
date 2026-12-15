@@ -25,6 +25,14 @@ source = "systemd/user/agents.slice"
 installed = "~/.config/systemd/user/agents.slice"
 
 [[file]]
+source = "systemd/user/jobs.slice"
+installed = "~/.config/systemd/user/jobs.slice"
+
+[[file]]
+source = "systemd/user/host-governor.service"
+installed = "~/.config/systemd/user/host-governor.service"
+
+[[file]]
 source = "systemd/user/atoms-recertify.service"
 installed = "~/.config/systemd/user/atoms-recertify.service"
 
@@ -35,6 +43,10 @@ installed = "~/.config/systemd/user/atoms-recertify.timer"
 [[file]]
 source = "bin/atoms-recertify"
 installed = "~/.local/bin/atoms-recertify"
+
+[[file]]
+source = "governor.toml"
+installed = "~/.config/hostkit/governor.toml"
 
 [[file]]
 source = "budget.toml"

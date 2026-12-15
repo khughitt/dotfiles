@@ -152,6 +152,7 @@ EOF
   if [[ ! -e "${tmp}/bin/host-budget" ]]; then
     cat > "${tmp}/bin/host-budget" <<'EOF'
 #!/usr/bin/env python3
+"""Stand-in for host-budget: `show` and `check` validate a governor policy."""
 import argparse
 import os
 import pathlib
@@ -160,58 +161,55 @@ import sys
 parser = argparse.ArgumentParser(prog="host-budget")
 sub = parser.add_subparsers(dest="subcmd")
 show = sub.add_parser("show")
-show.add_argument("--interval", type=float, default=1.0)
 show.add_argument("--policy", type=pathlib.Path)
 show.add_argument("--json", action="store_true")
+check = sub.add_parser("check")
+check.add_argument("--policy", type=pathlib.Path)
 
-args, _ = parser.parse_known_args()
-if args.subcmd == "show":
-    if args.policy is not None:
-        policy_path = args.policy
-    else:
-        config_home = os.environ.get("XDG_CONFIG_HOME")
-        if not config_home:
-            home = os.environ.get("HOME", "")
-            config_home = os.path.join(home, ".config")
-        policy_path = pathlib.Path(config_home) / "hostkit" / "budget.toml"
-
-    mod = None
-    cand = os.environ.get("REPO_HOSTKIT_BUDGET", "")
-    if cand and os.path.isfile(cand):
-        try:
-            src_dir = pathlib.Path(cand).resolve().parents[1] / "src"
-            sys.path.insert(0, str(src_dir))
-            from hostkit import budget as test_mod
-            if hasattr(test_mod, "load_policy"):
-                mod = test_mod
-        except Exception:
-            pass
-    if mod is not None:
-        try:
-            mod.load_policy(policy_path)
-        except Exception as err:
-            print(f"host-budget: {err}", file=sys.stderr)
-            sys.exit(2)
-    else:
-        try:
-            import tomllib
-            data = tomllib.loads(policy_path.read_text())
-            if not isinstance(data, dict):
-                raise ValueError("policy must be a table")
-            if not all(k in data for k in ("profiles", "audio", "scope")):
-                raise ValueError("missing top-level tables")
-            if not isinstance(data["profiles"], dict) or "default" not in data["profiles"]:
-                raise ValueError("profiles must be a table with default")
-            if not isinstance(data["audio"], dict):
-                raise ValueError("audio must be a table")
-            if not isinstance(data["scope"], dict):
-                raise ValueError("scope must be a table")
-        except Exception as err:
-            print(f"host-budget: {err}", file=sys.stderr)
-            sys.exit(2)
-    print("budget 16 (fan-out), profile default, host test")
+args, extra = parser.parse_known_args()
+if args.subcmd is None:
     sys.exit(0)
+if extra:
+    # As the command does: `show --interval` and every other unknown option is usage.
+    print(f"host-budget: unrecognized arguments: {' '.join(extra)}", file=sys.stderr)
+    sys.exit(2)
 
+policy_path = args.policy
+if policy_path is None:
+    config_home = os.environ.get("XDG_CONFIG_HOME")
+    if not config_home:
+        config_home = os.path.join(os.environ.get("HOME", ""), ".config")
+    policy_path = pathlib.Path(config_home) / "hostkit" / "governor.toml"
+
+# hostkit's own loader where the registered checkout has the governor; a check of
+# the required tables otherwise.
+load_policy = None
+cand = os.environ.get("REPO_HOSTKIT_BUDGET", "")
+if cand and os.path.isfile(cand):
+    try:
+        sys.path.insert(0, str(pathlib.Path(cand).resolve().parents[1] / "src"))
+        from hostkit.governor.policy import load_policy
+    except Exception:
+        pass
+try:
+    if load_policy is not None:
+        load_policy(policy_path)
+    else:
+        import tomllib
+        data = tomllib.loads(policy_path.read_text())
+        if isinstance(data.get("profiles"), dict):
+            raise ValueError("old budget policy")
+        for key in ("governor", "enforce"):
+            if not isinstance(data.get(key), bool):
+                raise ValueError(f"{key} must be a boolean")
+        for key in ("slices", "scope", "modes"):
+            if not (isinstance(data.get(key), dict) and data[key]):
+                raise ValueError(f"{key} must be a table")
+except Exception as err:
+    print(f"host-budget: {err}", file=sys.stderr)
+    sys.exit(1 if args.subcmd == "check" else 2)
+if args.subcmd == "show":
+    print("state: ungoverned (host test)")
 sys.exit(0)
 EOF
     chmod +x "${tmp}/bin/host-budget"
@@ -360,7 +358,7 @@ seed_external_checkouts() {
     if [[ -n "$hostkit_src" && -d "$hostkit_src" ]]; then
       cp "${hostkit_src}/install.toml" "${tmp}/home/d/hostkit/install.toml"
       cp -R "${hostkit_src}/src" "${tmp}/home/d/hostkit/src"
-      for b in hostkit-config worktree hostkit-links work-link host-load host-drift git-index-retention git-index-health; do
+      for b in hostkit-config worktree hostkit-links work-link host-load host-drift host-governor git-index-retention git-index-health; do
         if [[ -f "${hostkit_src}/bin/${b}" ]]; then
           cp "${hostkit_src}/bin/${b}" "${tmp}/home/d/hostkit/bin/${b}"
           chmod +x "${tmp}/home/d/hostkit/bin/${b}"
@@ -685,6 +683,15 @@ run_health() {
   install_test_stubs "$tmp"
 
   run_fixture_command "$tmp" "${repo_root}/bin/dotfiles-health" "$@"
+}
+
+# The links setup's hostkit-policy phase makes on titan, for a health run as titan.
+link_titan_hostkit_policies() {
+  local tmp="$1" policy
+  mkdir -p "${tmp}/config/hostkit"
+  for policy in governor.toml budget.toml; do
+    ln -s "${repo_root}/hosts/titan/${policy}" "${tmp}/config/hostkit/${policy}"
+  done
 }
 
 prepare_health_fixture() {
@@ -1732,8 +1739,7 @@ test_dotfiles_health_fails_wrong_prism_link_without_running_doctor() {
   prepare_health_fixture "$tmp"
   mkdir -p "${tmp}/config/wali"
   ln -s "${repo_root}/wali/titan/config.toml" "${tmp}/config/wali/config.toml"
-  mkdir -p "${tmp}/config/hostkit"
-  ln -s "${repo_root}/hosts/titan/budget.toml" "${tmp}/config/hostkit/budget.toml"
+  link_titan_hostkit_policies "$tmp"
   ln -s "${repo_root}/prism/europa" "${tmp}/config/prism"
 
   set +e
@@ -2697,8 +2703,7 @@ configure_prism_runtime() {
   ln -s "${repo_root}/prism/titan" "${tmp}/config/prism"
   mkdir -p "${tmp}/config/wali"
   ln -s "${repo_root}/wali/titan/config.toml" "${tmp}/config/wali/config.toml"
-  mkdir -p "${tmp}/config/hostkit"
-  ln -s "${repo_root}/hosts/titan/budget.toml" "${tmp}/config/hostkit/budget.toml"
+  link_titan_hostkit_policies "$tmp"
 }
 
 test_dotfiles_health_checks_wali_config_link() {
@@ -2709,7 +2714,7 @@ test_dotfiles_health_checks_wali_config_link() {
   prepare_health_fixture "$tmp"
   ln -s "${repo_root}/prism/titan" "${tmp}/config/prism"
   ln -s "${repo_root}/wali/europa/config.toml" "${tmp}/config/wali/config.toml"
-  ln -s "${repo_root}/hosts/titan/budget.toml" "${tmp}/config/hostkit/budget.toml"
+  link_titan_hostkit_policies "$tmp"
 
   set +e
   output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
@@ -3189,16 +3194,94 @@ PY
     fail 'health changed the loose-object count'
 }
 
-test_setup_links_hostkit_budget_for_known_host() {
-  local tmp
+test_setup_links_hostkit_policies_for_known_host() {
+  local tmp policy
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   PRISM_TEST_HOSTNAME=titan run_setup "$tmp" --link-only --headless >/dev/null
-  [[ -L "${tmp}/config/hostkit/budget.toml" ]] || \
-    fail "expected linked hostkit budget for titan"
-  [[ "$(readlink "${tmp}/config/hostkit/budget.toml")" == \
+  for policy in governor.toml budget.toml; do
+    [[ -L "${tmp}/config/hostkit/${policy}" ]] || \
+      fail "expected linked hostkit ${policy} for titan"
+    [[ "$(readlink "${tmp}/config/hostkit/${policy}")" == \
+        "${repo_root}/hosts/titan/${policy}" ]] || \
+      fail "expected hostkit ${policy} to point into repository"
+  done
+}
+
+# Everything a setup run left in the test's home, config, cache and data trees,
+# apart from what every run seeds: the sibling checkouts and the tasks registry.
+setup_run_writes() {
+  local tmp="$1"
+  ( cd "$tmp" && find home config cache data -mindepth 1 \
+      -not -path 'home/d' -not -path 'home/d/*' \
+      -not -path 'config/tasks' -not -path 'config/tasks/*' | LC_ALL=C sort )
+}
+
+# A host activation runs this phase alone to link a new policy, so the phase makes
+# the policy links and nothing else: no manifest link, no fzf theme file, no
+# OpenCode migration.
+test_setup_hostkit_policy_phase_links_only_the_policies() {
+  local tmp shadow entry output writes
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+
+  # A host with both policies.
+  mkdir -p "${tmp}/both/home" "${tmp}/both/config" "${tmp}/both/cache" "${tmp}/both/data"
+  output=$(PRISM_TEST_HOSTNAME=titan run_setup "${tmp}/both" \
+    --link-only --headless --only hostkit-policy 2>&1) || \
+    fail "hostkit-policy phase failed on a host with both policies: ${output}"
+  [[ "$output" == *"ok      hostkit-policy"* ]] || \
+    fail "hostkit-policy phase did not report itself: ${output}"
+  [[ "$(readlink "${tmp}/both/config/hostkit/governor.toml")" == \
+      "${repo_root}/hosts/titan/governor.toml" ]] || \
+    fail "hostkit-policy phase did not link titan's governor.toml"
+  [[ "$(readlink "${tmp}/both/config/hostkit/budget.toml")" == \
       "${repo_root}/hosts/titan/budget.toml" ]] || \
-    fail "expected hostkit budget to point into repository"
+    fail "hostkit-policy phase did not link titan's budget.toml"
+  writes=$(setup_run_writes "${tmp}/both")
+  [[ "$writes" == $'config/hostkit\nconfig/hostkit/budget.toml\nconfig/hostkit/governor.toml' ]] || \
+    fail "hostkit-policy phase wrote more than the two policy links:
+${writes}"
+
+  # A host with only governor.toml, in a shadow of the tree: the repository's own
+  # host directories each hold both files.
+  shadow="${tmp}/repo"
+  mkdir -p "${shadow}/hosts/governed-only"
+  for entry in "${repo_root}"/*(DN); do
+    [[ "${entry:t}" == hosts || "${entry:t}" == .git ]] && continue
+    ln -s "$entry" "${shadow}/${entry:t}"
+  done
+  print -- 'governor = false' > "${shadow}/hosts/governed-only/governor.toml"
+  mkdir -p "${tmp}/one/home" "${tmp}/one/config" "${tmp}/one/cache" "${tmp}/one/data"
+  output=$(PRISM_TEST_HOSTNAME=governed-only SETUP_ROOT="$shadow" run_setup "${tmp}/one" \
+    --link-only --headless --only hostkit-policy 2>&1) || \
+    fail "hostkit-policy phase failed on a host with only governor.toml: ${output}"
+  [[ "$(readlink "${tmp}/one/config/hostkit/governor.toml")" == \
+      "${shadow}/hosts/governed-only/governor.toml" ]] || \
+    fail "hostkit-policy phase did not link a lone governor.toml"
+  writes=$(setup_run_writes "${tmp}/one")
+  [[ "$writes" == $'config/hostkit\nconfig/hostkit/governor.toml' ]] || \
+    fail "hostkit-policy phase wrote more than the governor.toml link:
+${writes}"
+
+  # A host with no policy: nothing at all.
+  mkdir -p "${tmp}/none/home" "${tmp}/none/config" "${tmp}/none/cache" "${tmp}/none/data"
+  output=$(run_setup "${tmp}/none" --link-only --headless --only hostkit-policy 2>&1) || \
+    fail "hostkit-policy phase failed on a host with no policy: ${output}"
+  writes=$(setup_run_writes "${tmp}/none")
+  [[ -z "$writes" ]] || fail "hostkit-policy phase wrote on a host with no policy:
+${writes}"
+}
+
+test_setup_common_config_phase_leaves_hostkit_policies_alone() {
+  local tmp
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  PRISM_TEST_HOSTNAME=titan run_setup "$tmp" --link-only --headless --only common-config >/dev/null
+  [[ ! -e "${tmp}/config/hostkit/budget.toml" && ! -L "${tmp}/config/hostkit/budget.toml" ]] || \
+    fail "common-config still links the hostkit budget policy"
+  [[ ! -e "${tmp}/config/hostkit/governor.toml" && ! -L "${tmp}/config/hostkit/governor.toml" ]] || \
+    fail "common-config links the hostkit governor policy"
 }
 
 test_health_fails_when_hostkit_config_missing_or_scan_root_diverges() {
@@ -3228,7 +3311,7 @@ test_health_fails_when_hostkit_config_missing_or_scan_root_diverges() {
 }
 
 test_health_fails_when_host_budget_missing_or_policy_invalid() {
-  local tmp output exit_status
+  local tmp output exit_status old_schema_output old_schema_status
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   prepare_health_fixture "$tmp"
@@ -3249,18 +3332,78 @@ test_health_fails_when_host_budget_missing_or_policy_invalid() {
   [[ "$output" == *"host-budget is not on PATH"* ]] || \
     fail "health did not report host-budget missing on PATH: ${output}"
 
+  # A governor.toml that is not TOML, then one in the old budget schema.
   register_tmp_cleanup "${repo_root}/hosts/_test_corrupt"
   mkdir -p "${repo_root}/hosts/_test_corrupt"
-  printf 'invalid = toml [[[\n' > "${repo_root}/hosts/_test_corrupt/budget.toml"
+  printf 'invalid = toml [[[\n' > "${repo_root}/hosts/_test_corrupt/governor.toml"
 
   set +e
   output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
   exit_status=$?
+  cp "${repo_root}/hosts/titan/budget.toml" "${repo_root}/hosts/_test_corrupt/governor.toml"
+  old_schema_output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
+  old_schema_status=$?
   rm -rf "${repo_root}/hosts/_test_corrupt"
   set -e
-  (( exit_status != 0 )) || fail "health accepted corrupt budget policy"
-  [[ "$output" == *"host-budget policy invalid"* ]] || \
+  (( exit_status != 0 )) || fail "health accepted corrupt governor policy"
+  [[ "$output" == *"host-budget policy invalid: ${repo_root}/hosts/_test_corrupt/governor.toml"* ]] || \
     fail "health did not report invalid host-budget policy: ${output}"
+  [[ "$output" == *"[OK] host-budget policy: ${repo_root}/hosts/titan/governor.toml"* && \
+     "$output" == *"[OK] host-budget policy: ${repo_root}/hosts/europa/governor.toml"* ]] || \
+    fail "health did not validate each host's governor policy: ${output}"
+  (( old_schema_status != 0 )) || fail "health accepted a budget policy as governor.toml"
+  [[ "$old_schema_output" == *"host-budget policy invalid: ${repo_root}/hosts/_test_corrupt/governor.toml"* ]] || \
+    fail "health did not report an old-schema governor policy: ${old_schema_output}"
+}
+
+test_health_checks_the_installed_governor_policy() {
+  local tmp output exit_status link
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  configure_prism_runtime "$tmp"
+  link="${tmp}/config/hostkit/governor.toml"
+
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1) || \
+    fail "health rejected titan's linked policies: ${output}"
+  [[ "$output" == *"[OK] link: ${link} -> ${repo_root}/hosts/titan/governor.toml"* ]] || \
+    fail "health did not check the governor policy link: ${output}"
+  [[ "$output" == *"[OK] link: ${tmp}/config/hostkit/budget.toml -> ${repo_root}/hosts/titan/budget.toml"* ]] || \
+    fail "health no longer checks the budget policy link: ${output}"
+  [[ "$output" == *"[OK] host-budget show"* ]] || \
+    fail "health did not read the installed policy with host-budget show: ${output}"
+
+  rm "$link"
+  set +e
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted a host whose governor policy is not linked"
+  [[ "$output" == *"not a symlink: ${link}"* ]] || \
+    fail "health did not name the missing governor policy link: ${output}"
+
+  ln -s "${repo_root}/hosts/europa/governor.toml" "$link"
+  set +e
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted another host's governor policy"
+  [[ "$output" == *"wrong link target: ${link}"* ]] || \
+    fail "health did not explain the wrong governor policy link: ${output}"
+
+  # An installed policy the command refuses is reported by `show`, beside its link.
+  rm "$link"
+  mkdir -p "${tmp}/policy"
+  printf 'invalid = toml [[[\n' > "${tmp}/policy/governor.toml"
+  ln -s "${tmp}/policy/governor.toml" "$link"
+  set +e
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted an installed governor policy that does not load"
+  [[ "$output" == *"host-budget show failed"* ]] || \
+    fail "health did not report the failing host-budget show: ${output}"
 }
 
 test_setup_converts_bin_directory_and_links_tracked_scripts() {
@@ -3550,7 +3693,7 @@ EOF
     PATH="${tmp}/bin:/usr/bin:/bin" \
     OHAI_ROOT="${relocated_tmp}/ohai" CATS_ROOT="${relocated_tmp}/cats checkout" \
     bash "$fixture/setup.sh" --link-only \
-    --only preflight,shell,common-config,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
+    --only preflight,shell,common-config,hostkit-policy,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
     fail "setup.sh failed with relocated checkouts: ${output}"
 
   [[ "$output" == *"relocated-prism:apply niri"* ]] || \
@@ -3877,9 +4020,12 @@ test_preflight_reads_prism_sink_requirements
 test_kitty_os_overrides_are_selected_per_host
 test_setup_kitty_phase_links_nothing_into_the_tree
 
-test_setup_links_hostkit_budget_for_known_host
+test_setup_links_hostkit_policies_for_known_host
+test_setup_hostkit_policy_phase_links_only_the_policies
+test_setup_common_config_phase_leaves_hostkit_policies_alone
 test_health_fails_when_hostkit_config_missing_or_scan_root_diverges
 test_health_fails_when_host_budget_missing_or_policy_invalid
+test_health_checks_the_installed_governor_policy
 
 test_mindful_owner_delegates_to_exact_home_launcher
 test_mindful_owner_failure_is_a_health_failure

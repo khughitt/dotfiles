@@ -41,8 +41,9 @@ platform variants. This repository's primary target is Arch Linux.
 `--only` accepts comma-separated phase names:
 
 ```text
-preflight external-clones shell graphical-config common-config systemd
-kitty lookout app-config noctalia-plugins mime dropbox-ignore tmux packages
+preflight external-clones shell graphical-config common-config hostkit-policy
+systemd kitty lookout app-config noctalia-plugins mime dropbox-ignore tmux
+packages
 ```
 
 Without `--only`, setup runs its normal sequence. Link declarations in
@@ -53,6 +54,13 @@ The common and Linux manifests resolve cross-checkout links through the tasks
 registry. Setup also uses registered roots for Prism's Noctalia input, Familiar's
 desktop and service launchers, and Wali's Zsh helpers. Rerun the affected setup
 phases after updating the registry following a move.
+
+The hostkit-policy phase links the `governor.toml` and the `budget.toml` of
+`hosts/<host>/`, each when that directory has it, into `~/.config/hostkit/`,
+and does nothing else. `./setup.sh --link-only --headless --only hostkit-policy`
+therefore links a host's policy without touching any other installed state.
+The policy's units are installed separately: see
+[host configuration](host-configuration.md#job-governor-units).
 
 For an unregistered Ohai checkout, pass its absolute path as `OHAI_ROOT` when
 running the graphical or application phase. Setup links it under
