@@ -31,10 +31,6 @@ output_path = "~/.codex/themes/noctalia.tmTheme"
 input_path = "$XDG_CONFIG_HOME/noctalia/templates/lsd.yaml"
 output_path = "$XDG_CONFIG_HOME/lsd/colors.yaml"
 
-[theme.templates.user.ohai]
-input_path = "$XDG_CONFIG_HOME/dotfiles/ohai/ohai/templates/noctalia/ohai-config.toml"
-output_path = "$XDG_CONFIG_HOME/ohai/config.toml"
-
 [theme.templates.user.ohai_toasts]
 input_path = "$XDG_CONFIG_HOME/dotfiles/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml"
 output_path = "$XDG_CONFIG_HOME/ohai-toasts/theme.toml"
