@@ -65,12 +65,10 @@ change that needs its own approval.
   `systemctl --user revert`, which deletes the unit's drop-ins, and it refuses
   to start while a slice it governs has no `CPUQuota=` in its unit file or has a
   drop-in of its own outside `/run`.
-- The unit files' quotas are the fallback: what holds while no governor sets
-  limits. `jobs.slice` carries 800%. `agents.slice` carries what the policy's
-  `enforce` setting needs. Under an enforcing policy that is 1600%, so that the
-  two total the 24-CPU ceiling: 16 + 8. Under an observing policy the governor
-  sets no limit and grants no lease, `jobs.slice` stays empty, and
-  `agents.slice` carries 2400%.
+- The unit files' quotas provide the fallback after successful cleanup.
+  `agents.slice` carries 1600% and `jobs.slice` carries 800%, giving a total
+  of 24 CPUs. An observing governor leaves the installed slice quotas in
+  place and grants no leases.
 - The fallback holds only once the cleanup has succeeded. Limits the governor
   set at run time stay on the slices and scopes after the daemon is gone, until
   `host-governor cleanup` returns them to the unit files. The service runs it

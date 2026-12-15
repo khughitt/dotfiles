@@ -170,7 +170,7 @@ def test_titan_drift_compares_the_unit_policy_and_opt_in(tmp_path):
     assert policy["scope"]["nice"] == 10
     unit = host / "systemd/user/agents.slice"
     installed = tmp_path / "installed" / env["HOME"].lstrip("/") / ".config/systemd/user/agents.slice"
-    installed.write_text(unit.read_text().replace("CPUQuota=2400%\n", ""))
+    installed.write_text(unit.read_text().replace("CPUQuota=1600%\n", ""))
     check = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=15)
     assert check.returncode == 1
     assert "drift" in check.stdout and "agents.slice" in check.stdout
@@ -184,11 +184,11 @@ def unit_file(name):
     return parser
 
 
-def test_titan_governor_policy_names_unit_and_both_slices_and_is_observe_only():
+def test_titan_governor_policy_names_unit_and_both_slices_and_enforces():
     units = ROOT / "hosts/titan/systemd/user"
     policy = tomllib.loads((ROOT / "hosts/titan/governor.toml").read_text())
     assert policy["governor"] is True
-    assert policy["enforce"] is False
+    assert policy["enforce"] is True
     assert policy["unit"] == "host-governor.service"
     assert policy["slices"] == {"burst": "agents.slice", "steady": "jobs.slice"}
     assert policy["scope"]["nice"] == 10
@@ -198,6 +198,19 @@ def test_titan_governor_policy_names_unit_and_both_slices_and_is_observe_only():
         assert unit_file(name)["Slice"]["CPUQuota"].endswith("%"), name
         assert not (units / f"{name}.d").exists(), name
     assert unit_file("jobs.slice")["Slice"]["CPUQuota"] == "800%"
+
+
+def test_titan_unit_files_read_16_and_8():
+    assert unit_file("agents.slice")["Slice"]["CPUQuota"] == "1600%"
+    assert unit_file("jobs.slice")["Slice"]["CPUQuota"] == "800%"
+
+
+def test_europa_uses_four_burst_workers_in_both_modes():
+    policy = tomllib.loads((ROOT / "hosts/europa/governor.toml").read_text())
+    assert policy["governor"] is False
+    assert {name: mode["burst"]["cpus"] for name, mode in policy["modes"].items()} == {
+        "day": 4, "night": 4,
+    }
 
 
 def test_governor_service_start_limit_is_in_the_unit_section():
