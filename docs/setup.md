@@ -88,12 +88,22 @@ Ordinary setup runs that project's `just setup`, links its launcher and checks
 checkouts and failed installs fail the phase. `--only lookout` refreshes it alone.
 
 For Noctalia plugins, run ordinary setup, start or reload Noctalia v5, then run
-`./setup.sh --only noctalia-plugins`. This links Wali, Prism and Resource Pressure
-Alert from their owning sibling repositories. If Noctalia is running, setup
-enables them through IPC; otherwise it prints the enable commands. Resource
-Pressure Alert's enable ID is khughitt/resource-pressure-alert. Wali also needs
-`walictl` and its config link; Prism needs `prism`. See
+`./setup.sh --only noctalia-plugins`. This links Wali, Prism, Resource Pressure
+Alert and Familiar from their owning sibling repositories. If Noctalia is running,
+setup enables them through IPC; otherwise it prints the enable commands. Resource
+Pressure Alert's enable ID is khughitt/resource-pressure-alert and Familiar's is
+khughitt/familiar. Wali also needs `walictl` and its config link; Prism needs
+`prism`; Familiar's workspace pills need `familiar` on Noctalia's `PATH`. See
 [desktop themes](desktop-themes.md) for palette and context behavior.
+
+The bar's workspace switcher is Familiar's `khughitt/familiar:workspaces` widget,
+which marks workspaces whose agents need attention. Its coordinator,
+`familiar-niri watch`, runs as the `familiar-attention.service` user unit, linked
+by the systemd phase and started by Niri at session start; it restarts on failure
+and stops with the graphical session. Inspect it with
+`systemctl --user status familiar-attention` and
+`journalctl --user -u familiar-attention`. Familiar's desktop attention runbook
+covers its diagnosis, restarts and rollback.
 
 ## State and sync boundaries
 

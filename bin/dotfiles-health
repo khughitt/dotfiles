@@ -29,6 +29,7 @@ HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
 WALI_ROOT="$(dotfiles_project_root wali)"
 PRISM_ROOT="$(dotfiles_project_root prism)"
 RESOURCE_ALERT_ROOT="$(dotfiles_project_root pressure)"
+FAMILIAR_ROOT="$(dotfiles_project_root fam)"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -422,8 +423,10 @@ if [[ "$(uname)" != "Darwin" ]]; then
         "${PRISM_ROOT}/integrations/noctalia-plugin"
     check_link "${noctalia_plugin_dir}/resource-pressure-alert" \
         "${RESOURCE_ALERT_ROOT}"
+    check_link "${noctalia_plugin_dir}/familiar" \
+        "${FAMILIAR_ROOT}/integrations/noctalia-plugin"
 
-    for plugin_name in wali-panel prism resource-pressure-alert; do
+    for plugin_name in wali-panel prism resource-pressure-alert familiar; do
         if [[ -f "${noctalia_plugin_dir}/${plugin_name}/plugin.toml" && \
               ! -e "${noctalia_plugin_dir}/${plugin_name}/manifest.json" ]]; then
             pass "Noctalia v5 plugin manifest: ${plugin_name}"
@@ -435,7 +438,7 @@ if [[ "$(uname)" != "Darwin" ]]; then
     if [[ "$SKIP_NOCTALIA_IPC" == "true" ]]; then
         pass "live Noctalia plugin check explicitly skipped"
     elif plugins=$(noctalia msg plugins list 2>&1); then
-        for plugin_name in wali-panel prism resource-pressure-alert; do
+        for plugin_name in wali-panel prism resource-pressure-alert familiar; do
             if printf '%s\n' "$plugins" | rg -q "^khughitt/${plugin_name} .* enabled( |$)"; then
                 pass "Noctalia plugin enabled: khughitt/${plugin_name}"
             else
