@@ -33,11 +33,11 @@ steady = { pool_cpus = 8, max_jobs = 2, pool_memory = "64G", memory_headroom = "
 start = "23:00"
 max_cpus = 24
 burst = { cpus = 4, max_cpus = 16, min_pool = 4 }
-steady = { pool_cpus = 16, max_jobs = 4, pool_memory = "96G", memory_headroom = "8G", idle_release = "30m" }
+steady = { pool_cpus = 12, max_jobs = 4, pool_memory = "96G", memory_headroom = "8G", idle_release = "30m" }
 
 # While a process whose name starts with a `match` entry runs (case ignored), `headroom`
 # CPUs come off max_cpus. max_cpus less every headroom must still hold the largest
 # steady.pool_cpus plus burst.min_pool, so the headroom and the night pool change together.
 [consumers.audio]
 match = ["bitwig", "reaper", "ardour"]
-headroom = 4
+headroom = 8
