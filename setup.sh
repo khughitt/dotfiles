@@ -22,6 +22,7 @@ LOOKOUT_ROOT="$(dotfiles_project_root look)"
 # The hostkit checkout, reached the same way: hostkit-links converges manifests and units.
 HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
 FAMILIAR_ROOT="$(dotfiles_project_root fam)"
+OHAI_ROOT="$(dotfiles_project_root ohai)"
 
 # Parse command line arguments
 HEADLESS=false
@@ -638,20 +639,19 @@ function link_familiar_checkout() {
     fi
 }
 
+function link_ohai_checkout() {
+    if [[ -f "${OHAI_ROOT}/src/shell.qml" ]]; then
+        ln_s "$OHAI_ROOT" "${XDG_CONFIG_HOME}/dotfiles/ohai"
+    fi
+}
+
 function apply_graphical_manifest() {
     local prism_template="${PRISM_ROOT}/integrations/niri/noctalia-palette.template"
-    if [[ -n "${OHAI_ROOT:-}" &&
-        ( "$OHAI_ROOT" != /* || ! -r "$OHAI_ROOT/toasts/templates/noctalia/ohai-toasts-theme.toml" ) ]]; then
-        echo "OHAI_ROOT must be an absolute Ohai checkout with its Noctalia template" >&2
-        return 1
-    fi
 
     apply_manifest "${DOTS_HOME}/install-graphical.toml"
     ln_s "$prism_template" "${XDG_CONFIG_HOME}/noctalia/prism-palette.template"
     link_familiar_checkout
-    if [[ -n "${OHAI_ROOT:-}" ]]; then
-        ln_s "$OHAI_ROOT" "${XDG_CONFIG_HOME}/dotfiles/ohai"
-    fi
+    link_ohai_checkout
 }
 
 function setup_shell_links() {

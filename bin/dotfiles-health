@@ -495,7 +495,7 @@ print("noctalia" if tracked else ("conflict" if merged else "timer"))
     fi
 
     if templates=$(noctalia theme --list-templates 2>&1); then
-        for template_id in glow nvim claude codex lsd fzf fastfetch ohai_toasts; do
+        for template_id in glow nvim claude codex lsd fzf fastfetch; do
             if printf '%s\n' "$templates" | rg -q "^[[:space:]]+${template_id}[[:space:]]+user([[:space:]]|$)"; then
                 pass "Noctalia user template: $template_id"
             else

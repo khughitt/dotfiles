@@ -102,6 +102,7 @@ dotfiles_project_root() {
         ops) repo_dir="ops" ;;
         fam) repo_dir="familiar" ;;
         look) repo_dir="lookout" ;;
+        ohai) repo_dir="ohai" ;;
         *) repo_dir="$prefix" ;;
     esac
     if command -v tasks >/dev/null 2>&1; then

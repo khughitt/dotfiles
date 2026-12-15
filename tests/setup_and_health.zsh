@@ -336,6 +336,10 @@ seed_external_checkouts() {
     mkdir -p "${tmp}/home/d/familiar/integrations/noctalia-plugin"
     touch "${tmp}/home/d/familiar/integrations/noctalia-plugin/plugin.toml"
   fi
+  if [[ "${OHAI_SOURCE_PRESENT:-true}" == true ]]; then
+    mkdir -p "${tmp}/home/d/ohai/src"
+    touch "${tmp}/home/d/ohai/src/shell.qml"
+  fi
   if [[ "${OPS_SOURCE_PRESENT:-true}" == true ]]; then
     # the systemd phase links obs-index.service and obs-index.timer out of the
     # ops checkout, which a test HOME does not have
@@ -622,6 +626,7 @@ wali = "${tmp}/home/d/wali"
 prism = "${tmp}/home/d/prism"
 pressure = "${tmp}/home/d/noctalia-resource-alert"
 fam = "${tmp}/home/d/familiar"
+ohai = "${tmp}/home/d/ohai"
 ops = "${tmp}/home/d/ops"
 look = "${tmp}/home/d/lookout"
 EOF
@@ -877,14 +882,16 @@ test_noctalia_v5_config_contract() {
     XDG_CACHE_HOME="${tmp}/cache" XDG_STATE_HOME="${tmp}/state" \
     noctalia theme --list-templates 2>/dev/null) || \
     fail "Noctalia should list the tracked template registry"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai_toasts prism; do
+  for id in glow nvim claude codex lsd fzf fastfetch prism; do
     print -r -- "$templates" | \
       rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
       fail "missing user template: ${id}"
   done
-  ! print -r -- "$templates" | \
-    rg -q '^[[:space:]]+ohai[[:space:]]+user([[:space:]]|$)' || \
-    fail "retired ohai user template must not be registered"
+  for retired in ohai ohai_toasts; do
+    ! print -r -- "$templates" | \
+      rg -q "^[[:space:]]+${retired}[[:space:]]+user([[:space:]]|$)" || \
+      fail "retired ${retired} user template must not be registered"
+  done
 
   python3 - "${repo_root}/noctalia/config.toml" \
     "${repo_root}/noctalia/templates.toml" <<'PY'
@@ -915,13 +922,10 @@ assert templates["builtin_ids"] == [
 ]
 assert templates["community_ids"] == ["zathura", "bat", "yazi"]
 assert set(templates["user"]) == {
-    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai_toasts", "prism"
+    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "prism"
 }, f"unexpected Noctalia user templates: {sorted(templates['user'])}"
 assert "ohai" not in templates["user"]
-assert templates["user"]["ohai_toasts"] == {
-    "input_path": "$XDG_CONFIG_HOME/dotfiles/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml",
-    "output_path": "$XDG_CONFIG_HOME/ohai-toasts/theme.toml",
-}
+assert "ohai_toasts" not in templates["user"]
 assert templates["user"]["lsd"] == {
     "input_path": "$XDG_CONFIG_HOME/noctalia/templates/lsd.yaml",
     "output_path": "$XDG_CONFIG_HOME/lsd/colors.yaml",
@@ -2394,14 +2398,16 @@ test_noctalia_v5_config_is_installed_and_validated() {
     XDG_STATE_HOME="${tmp}/state" \
     noctalia theme --list-templates 2>/dev/null) || \
     fail "Noctalia should load the installed template config"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai_toasts prism; do
+  for id in glow nvim claude codex lsd fzf fastfetch prism; do
     print -r -- "$templates" | \
       rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
       fail "Noctalia should register the ${id} user template"
   done
-  ! print -r -- "$templates" | \
-    rg -q '^[[:space:]]+ohai[[:space:]]+user([[:space:]]|$)' || \
-    fail "Noctalia should not register the retired ohai user template"
+  for retired in ohai ohai_toasts; do
+    ! print -r -- "$templates" | \
+      rg -q "^[[:space:]]+${retired}[[:space:]]+user([[:space:]]|$)" || \
+      fail "Noctalia should not register the retired ${retired} user template"
+  done
 
   rm -rf "$tmp"
 }
@@ -3628,11 +3634,11 @@ EOF
 
   mkdir -p "${relocated_tmp}/prism/integrations/niri" "${relocated_tmp}/wali/shell" \
     "${relocated_tmp}/familiar/bin" "${relocated_tmp}/familiar/integrations/noctalia-plugin" \
-    "${relocated_tmp}/ohai/toasts/templates/noctalia"
+    "${relocated_tmp}/ohai/src"
   touch "${relocated_tmp}/familiar/integrations/noctalia-plugin/plugin.toml"
+  touch "${relocated_tmp}/ohai/src/shell.qml"
   printf 'prism palette template\n' > "${relocated_tmp}/prism/integrations/niri/noctalia-palette.template"
   printf 'export WALI_FIXTURE=relocated\n' > "${relocated_tmp}/wali/shell/wali.zsh"
-  printf 'ohai toasts theme template\n' > "${relocated_tmp}/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml"
 
   mkdir -p "${relocated_tmp}/cats checkout/.venv/bin"
   cat > "${relocated_tmp}/cats checkout/.venv/bin/cats" <<'EOF'
@@ -3655,6 +3661,7 @@ wali = "${relocated_tmp}/wali"
 prism = "${relocated_tmp}/prism"
 pressure = "${relocated_tmp}/noctalia-resource-alert"
 fam = "${relocated_tmp}/familiar"
+ohai = "${relocated_tmp}/ohai"
 ops = "${relocated_tmp}/ops"
 look = "${relocated_tmp}/lookout"
 EOF
@@ -3696,7 +3703,7 @@ EOF
     WORKTREE_SCAN_ROOT="${tmp}/missing-scan-root" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
     PATH="${tmp}/bin:/usr/bin:/bin" \
-    OHAI_ROOT="${relocated_tmp}/ohai" CATS_ROOT="${relocated_tmp}/cats checkout" \
+    CATS_ROOT="${relocated_tmp}/cats checkout" \
     bash "$fixture/setup.sh" --link-only \
     --only preflight,shell,common-config,hostkit-policy,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
     fail "setup.sh failed with relocated checkouts: ${output}"
@@ -3725,15 +3732,17 @@ config = Path(sys.argv[1])
 with (config / "noctalia/templates.toml").open("rb") as stream:
     templates = tomllib.load(stream)["theme"]["templates"]["user"]
 assert "ohai" not in templates, "retired ohai user template should not be present"
+assert "ohai_toasts" not in templates, "retired ohai_toasts user template should not be present"
 for name, expected in (
     ("prism", "prism palette template"),
-    ("ohai_toasts", "ohai toasts theme template"),
 ):
     source = Path(templates[name]["input_path"].replace("$XDG_CONFIG_HOME", str(config)))
     assert source.read_text().strip() == expected, f"Noctalia did not find the relocated {name} template"
 PYTHON
   [[ "${ext_xdg}/dotfiles/familiar" -ef "${relocated_tmp}/familiar" ]] || \
     fail "Familiar launchers did not follow the registry"
+  [[ "${ext_xdg}/dotfiles/ohai" -ef "${relocated_tmp}/ohai" ]] || \
+    fail "Ohai renderer link did not follow the registry"
   [[ "${ext_xdg}/dotfiles/wali.zsh" -ef "${relocated_tmp}/wali/shell/wali.zsh" ]] || \
     fail "Wali shell helpers did not follow the registry"
   output=$(env -i HOME="${tmp}/home" PATH="${tmp}/home/.local/bin:/usr/bin:/bin" \
@@ -3921,7 +3930,7 @@ test_setup_keeps_owner_links_and_never_recreates_donor_runtime() {
   done
 }
 
-test_niri_keeps_ohai_toasts_without_old_ohai_spawns() {
+test_niri_spawns_new_ohai_without_old_spawns() {
   local niri="${repo_root}/niri/config.kdl"
   local tmp output
 
@@ -3929,8 +3938,10 @@ test_niri_keeps_ohai_toasts_without_old_ohai_spawns() {
     fail "niri/config.kdl still spawns retired ohai/shell.qml"
   ! rg -q 'ohai-mcp' "$niri" || \
     fail "niri/config.kdl still spawns retired bin/ohai-mcp"
-  rg -q -F 'exec qs -d -p \"$ohai/toasts\"' "$niri" || \
-    fail "niri/config.kdl no longer spawns ohai/toasts"
+  ! rg -q 'ohai/toasts' "$niri" || \
+    fail "niri/config.kdl still spawns retired ohai/toasts"
+  rg -q -F 'exec qs -d -p \"$ohai/src/shell.qml\"' "$niri" || \
+    fail "niri/config.kdl no longer spawns ohai/src/shell.qml"
   rg -q -F 'match namespace="^ohai-toasts$"' "$niri" || \
     fail "niri/config.kdl no longer keeps the ^ohai-toasts$ layer rule"
 
@@ -3948,62 +3959,44 @@ test_niri_keeps_ohai_toasts_without_old_ohai_spawns() {
   fi
 }
 
-test_setup_and_health_track_ohai_toasts_without_old_ohai() {
-  local tmp output exit_status legacy_ohai toasts_ohai
+test_setup_and_health_link_registered_ohai_without_toast_template() {
+  local tmp output
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
-  seed_external_checkouts "$tmp"
+  OHAI_SOURCE_PRESENT=false seed_external_checkouts "$tmp"
   cat > "${tmp}/bin/hostname" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "${PRISM_TEST_HOSTNAME:-dotfiles-test-unconfigured}"
 EOF
   chmod +x "${tmp}/bin/hostname"
 
-  set +e
+  mkdir -p "${tmp}/home/d/ohai/toasts/templates/noctalia"
+  printf 'retired template\n' > "${tmp}/home/d/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml"
   output=$(run_fixture_command "$tmp" \
-    OHAI_ROOT="relative/ohai" \
-    DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
-    bash "${repo_root}/setup.sh" --link-only --only app-config 2>&1)
-  exit_status=$?
-  set -e
-  (( exit_status != 0 )) || fail "setup accepted a relative OHAI_ROOT"
-  [[ "$output" == *"OHAI_ROOT must be an absolute Ohai checkout with its Noctalia template"* ]] || \
-    fail "setup did not explain relative OHAI_ROOT rejection: ${output}"
-
-  legacy_ohai="${tmp}/legacy-ohai"
-  mkdir -p "${legacy_ohai}/ohai/templates/noctalia"
-  printf 'retired template\n' > "${legacy_ohai}/ohai/templates/noctalia/ohai-config.toml"
-  set +e
-  output=$(run_fixture_command "$tmp" \
-    OHAI_ROOT="$legacy_ohai" \
-    DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
-    bash "${repo_root}/setup.sh" --link-only --only app-config 2>&1)
-  exit_status=$?
-  set -e
-  (( exit_status != 0 )) || fail "setup accepted OHAI_ROOT without toasts template"
-  [[ "$output" == *"OHAI_ROOT must be an absolute Ohai checkout with its Noctalia template"* ]] || \
-    fail "setup did not reject OHAI_ROOT lacking toasts template: ${output}"
-
-  toasts_ohai="${tmp}/toasts-ohai"
-  mkdir -p "${toasts_ohai}/toasts/templates/noctalia"
-  printf 'toasts theme template\n' > "${toasts_ohai}/toasts/templates/noctalia/ohai-toasts-theme.toml"
-  output=$(run_fixture_command "$tmp" \
-    OHAI_ROOT="$toasts_ohai" \
     DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
     bash "${repo_root}/setup.sh" --link-only --only app-config 2>&1) || \
-    fail "setup rejected OHAI_ROOT carrying only the ohai_toasts template: ${output}"
+    fail "setup failed when registered ohai lacks src/shell.qml: ${output}"
+  [[ ! -e "${tmp}/config/dotfiles/ohai" && ! -L "${tmp}/config/dotfiles/ohai" ]] || \
+    fail "setup linked dotfiles/ohai from a checkout lacking src/shell.qml"
+
+  mkdir -p "${tmp}/home/d/ohai/src"
+  touch "${tmp}/home/d/ohai/src/shell.qml"
+  output=$(run_fixture_command "$tmp" \
+    DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
+    bash "${repo_root}/setup.sh" --link-only --only app-config 2>&1) || \
+    fail "setup failed with registered ohai checkout: ${output}"
   [[ -L "${tmp}/config/dotfiles/ohai" && \
-    "$(readlink "${tmp}/config/dotfiles/ohai")" == "$toasts_ohai" ]] || \
-    fail "setup did not link dotfiles/ohai to the validated OHAI_ROOT"
+    "$(readlink "${tmp}/config/dotfiles/ohai")" == "${tmp}/home/d/ohai" ]] || \
+    fail "setup did not link dotfiles/ohai to the registered ohai checkout"
 
   prepare_health_fixture "$tmp"
   output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || \
-    fail "dotfiles-health failed with retired ohai removed: ${output}"
-  [[ "$output" == *"Noctalia user template: ohai_toasts"* ]] || \
-    fail "dotfiles-health did not verify Noctalia user template ohai_toasts: ${output}"
-  ! print -r -- "$output" | rg -q 'Noctalia user template: ohai($|[[:space:]])' || \
-    fail "dotfiles-health still checks retired Noctalia user template ohai: ${output}"
+    fail "dotfiles-health failed with retired ohai_toasts removed: ${output}"
+  for retired in ohai ohai_toasts; do
+    ! print -r -- "$output" | rg -q "Noctalia user template: ${retired}($|[[:space:]])" || \
+      fail "dotfiles-health still checks retired Noctalia user template ${retired}: ${output}"
+  done
 }
 
 # Keep the default integration set; explicit names exercise one receiver without
@@ -4031,8 +4024,8 @@ test_noctalia_theme_tests_leave_the_live_state_alone
 test_noctalia_v5_config_contract
 test_noctalia_template_hook_markers_are_reproducible
 test_compositors_use_noctalia_v5
-test_niri_keeps_ohai_toasts_without_old_ohai_spawns
-test_setup_and_health_track_ohai_toasts_without_old_ohai
+test_niri_spawns_new_ohai_without_old_spawns
+test_setup_and_health_link_registered_ohai_without_toast_template
 test_active_noctalia_code_has_no_v4_ipc
 test_active_noctalia_code_has_no_v4_ipc_fails_on_scan_error
 test_noctalia_builtin_hooks_leave_managed_configs_unchanged

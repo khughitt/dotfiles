@@ -52,8 +52,9 @@ Without `--only`, setup runs its normal sequence. Link declarations in
 [setup.sh](../setup.sh) and [lib](../lib/) define phase behavior.
 The common and Linux manifests resolve cross-checkout links through the tasks
 registry. Setup also uses registered roots for Prism's Noctalia input, Familiar's
-desktop and service launchers, and Wali's Zsh helpers. Rerun the affected setup
-phases after updating the registry following a move.
+desktop and service launchers, Ohai's notification renderer, and Wali's Zsh
+helpers. Rerun the affected setup phases after updating the registry following a
+move.
 
 The hostkit-policy phase links the `governor.toml` and the `budget.toml` of
 `hosts/<host>/`, each when that directory has it, into `~/.config/hostkit/`,
@@ -62,10 +63,7 @@ therefore links a host's policy without touching any other installed state.
 The policy's units are installed separately: see
 [host configuration](host-configuration.md#job-governor-units).
 
-For an unregistered Ohai checkout, pass its absolute path as `OHAI_ROOT` when
-running the graphical or application phase. Setup links it under
-`$XDG_CONFIG_HOME/dotfiles/ohai` for Niri and Noctalia. Pass the new root if
-Ohai moves. For Cats, pass its checkout as `CATS_ROOT` to the shell phase
+For Cats, pass its checkout as `CATS_ROOT` to the shell phase
 after preparing its virtual environment. Setup links the installed `cats`
 command into `~/.local/bin`. Re-create the virtual environment at the new
 location after a move, then rerun the shell phase with the new root.
