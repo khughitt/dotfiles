@@ -902,6 +902,7 @@ function setup_noctalia_plugins() {
     ln_s "${WALI_ROOT}/integrations/noctalia-plugin" "${plugin_dir}/wali-panel"
     ln_s "${PRISM_ROOT}/integrations/noctalia-plugin" "${plugin_dir}/prism"
     ln_s "${RESOURCE_ALERT_ROOT}" "${plugin_dir}/resource-pressure-alert"
+    ln_s "${FAMILIAR_ROOT}/integrations/noctalia-plugin" "${plugin_dir}/familiar"
 
     # The links are what dotfiles-health requires and they need nothing running, so
     # every pass makes them. Only enabling talks to Noctalia; when it is not up, name
@@ -910,12 +911,14 @@ function setup_noctalia_plugins() {
         echo "Noctalia is not running; its plugins are linked but not enabled." \
             "Run 'noctalia msg plugins enable khughitt/wali-panel' and" \
             "'noctalia msg plugins enable khughitt/prism' and" \
-            "'noctalia msg plugins enable khughitt/resource-pressure-alert' once it is up."
+            "'noctalia msg plugins enable khughitt/resource-pressure-alert' and" \
+            "'noctalia msg plugins enable khughitt/familiar' once it is up."
         return 0
     fi
     run noctalia msg plugins enable khughitt/wali-panel
     run noctalia msg plugins enable khughitt/prism
     run noctalia msg plugins enable khughitt/resource-pressure-alert
+    run noctalia msg plugins enable khughitt/familiar
 }
 
 function setup_mime_links() {

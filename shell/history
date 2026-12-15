@@ -10,19 +10,22 @@ setopt hist_expire_dups_first
 setopt hist_find_no_dups
 setopt hist_ignore_dups
 unsetopt hist_ignore_space
+setopt hist_reduce_blanks
 setopt hist_save_no_dups
 setopt hist_verify
 unsetopt inc_append_history
 setopt share_history
 
+# Let zsh save the entry itself (return 0): zsh calls this hook before share_history
+# imports other shells' new lines, so an entry added here with `print -s` would sit
+# beneath everything they ran meanwhile. hist_reduce_blanks trims leading whitespace.
 function zshaddhistory() {
   setopt local_options extended_glob
   local entry="${${1%%$'\n'}##[[:blank:]]#}"
 
-  print -sr -- "$entry"
   (umask 077; print -r -- "${entry}|${PWD}   " >> "${HOME}/.zsh_history_ext")
 
-  return 1
+  return 0
 }
 
 # vi:filetype=zsh
