@@ -37,7 +37,7 @@ The clock switches modes at 05:00 and 23:00. Titan caps governed work at 24
 CPUs. While it enforces, by day one session
 or burst scope may use 8 CPUs, a burst job on a loaded host gets 2 workers, and
 leases may hold 8 CPUs across two jobs. By night, from 23:00, the figures are
-16 CPUs, 4 workers, and 16 CPUs across four jobs. Titan's policy takes 4 CPUs
+16 CPUs, 4 workers, and 12 CPUs across four jobs. Titan's policy takes 8 CPUs
 off the ceiling while an audio application (`bitwig`, `reaper` or `ardour`)
 runs. The policy file carries the memory limits and a comment on every key.
 
