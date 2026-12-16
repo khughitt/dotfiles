@@ -27,7 +27,8 @@ ZSH = [
     "dotfiles_check",
     "layout_check",
     "justfile",
-    "console_keymap"
+    "console_keymap",
+    "tmux_copy_output"
 ]
 ENVIRONMENT = [
     "PATH",
