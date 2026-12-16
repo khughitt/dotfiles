@@ -80,7 +80,9 @@ zinit light sindresorhus/pure
 # Alt-y binding (tmux.conf) copies by these marks. Must come after the prompt is set up.
 _ksi=${KITTY_INSTALLATION_DIR:-/usr/lib/kitty}/shell-integration/zsh/kitty-integration
 if [[ -n $TMUX && -r $_ksi ]]; then
-    KITTY_SHELL_INTEGRATION="no-cursor no-title no-cwd no-sudo" source $_ksi
+    # Read, then unset, by the integration at the first prompt: not just while sourcing.
+    KITTY_SHELL_INTEGRATION="no-cursor no-title no-cwd no-sudo"
+    source $_ksi
 fi
 unset _ksi
 

@@ -85,18 +85,26 @@ press() {
   drain
 }
 
-# Runs a command line, presses Alt-y, and checks the paste buffer and the OSC 52
-# sequence the client's terminal received.
-check_copy() {
-  local line=$1 want=$2 got encoded
-  tm send-keys "$line" Enter
+run() {
+  tm send-keys "$1" Enter
   await_prompt $(( ++prompt ))
+}
+
+# Presses Alt-y and checks the paste buffer and the OSC 52 sequence the client's
+# terminal received.
+check_press() {
+  local label=$1 want=$2 got encoded
   press
   got=$(tm show-buffer; print x)
   [[ ${got%x} == "$want" ]] ||
-    fail "'$line' copied ${(qqqq)got%x}, expected ${(qqqq)want}"
+    fail "$label: copied ${(qqqq)got%x}, expected ${(qqqq)want}"
   encoded=$(print -rn -- "$want" | base64 -w0)
-  [[ $seen == *"]52;"*";$encoded"* ]] || fail "'$line' did not reach the clipboard"
+  [[ $seen == *"]52;"*";$encoded"* ]] || fail "$label: did not reach the clipboard"
+}
+
+check_copy() {
+  run "$1"
+  check_press "$1" "$2"
 }
 
 # Presses Alt-y where there is nothing to copy: the newest buffer must survive.
@@ -114,9 +122,27 @@ check_copy "printf 'a\\n\\nb  b\\n'" $'a\n\nb  b'
 check_copy "printf 'no newline'" 'no newline'
 check_copy 'seq 1 200' "$(seq 1 200)"
 check_copy "printf '%0250d\\n' 7" "$(printf '%0250d' 7)"
-tm send-keys 'true' Enter
-await_prompt $(( ++prompt ))
+
+# Already in copy mode: scrolled back past the last output, then entered mid-command.
+run 'echo last'
+tm copy-mode \; send-keys -X -N 30 scroll-up
+check_press 'scrolled back' 'last'
+tm send-keys 'echo A1; sleep 1; echo A2' Enter
+sleep 0.5
+tm copy-mode
+sleep 1.5
+check_press 'copy mode entered mid-command' $'A1\nA2'
+(( ++prompt ))
+
+run true
 check_refused 'command without output'
+run clear
+check_refused 'cleared screen'
+
+# The marks are all that is enabled: kitty's cursor, title and cwd features stay off.
+[[ $(tm display-message -p '#{cursor_shape}') == default ]] || fail 'cursor shape changed'
+[[ -z $(tm display-message -p '#{pane_path}') ]] || fail 'cwd reporting enabled'
+
 tm send-keys 'echo started; sleep 2' Enter
 sleep 0.7
 check_refused 'running command'
