@@ -29,12 +29,16 @@ chmod +x "$home/.tmux/plugins/tpm/tpm"
 # Like Pure: no PROMPT_CR, a blank line from precmd, and a two-line prompt. The
 # prompt numbers itself, so a test can wait for the one that follows a command.
 {
-  print -r -- 'setopt no_prompt_cr no_prompt_sp prompt_subst'
+  print -r -- 'setopt no_prompt_cr no_prompt_sp prompt_subst extended_glob auto_cd'
   print -r -- 'typeset -i n=0; precmd() { print; (( ++n )) }'
   print -r -- "PROMPT=\$'path\\n\$n> '"
 } >"$home/.zshrc"
 cp "$home/.zshrc" "$tmp/unmarked.zshrc"
-sed -n '/^_ksi=/,/^unset _ksi$/p' "$repo_root/zshrc" >>"$home/.zshrc"
+{
+  print -r -- 'setopt > ~/options.before'
+  sed -n '/^_ksi=/,/^unset _ksi$/p' "$repo_root/zshrc"
+  print -r -- 'setopt > ~/options.after'
+} >>"$home/.zshrc"
 
 tmux_env=(env -i PATH="$PATH" HOME="$home" SHELL="${commands[zsh]}" LANG=C.UTF-8
   TERM=xterm-256color TMUX_TMPDIR="$tmp/sockets")
@@ -117,6 +121,11 @@ check_refused() {
 
 open_pane
 check_refused 'fresh shell'
+
+# Kitty's integration sets its own options; none of them may reach the user's shell.
+option_changes=$(diff "$home/options.before" "$home/options.after") ||
+  fail "the prompt-mark block changed shell options: $option_changes"
+
 check_copy 'echo one' 'one'
 check_copy "printf 'a\\n\\nb  b\\n'" $'a\n\nb  b'
 check_copy "printf 'no newline'" 'no newline'
