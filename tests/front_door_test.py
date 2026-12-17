@@ -318,11 +318,11 @@ def test_check_data_discovers_all_top_level_zsh_files_without_duplicates(tmp_pat
     assert not duplicates, f"duplicate entries in zsh_files: {duplicates}"
     expected_tests = {
         path.relative_to(ROOT).as_posix()
-        for path in (ROOT / "tests").glob("*.zsh")
+        for path in (ROOT / "tests").rglob("*.zsh")
         if path.is_file()
     }
     missing = sorted(expected_tests - set(zsh_files))
-    assert not missing, f"top-level tests/*.zsh omitted from zsh_files: {missing}"
+    assert not missing, f"tests/**/*.zsh omitted from zsh_files: {missing}"
 
 
 def test_full_phase_failure_stops_inventory(door):

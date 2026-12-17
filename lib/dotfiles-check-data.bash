@@ -42,7 +42,7 @@ zsh_files=(
 
 while IFS= read -r file; do
     zsh_files+=("$file")
-done < <(find tests -maxdepth 1 -type f -name '*.zsh' -print | LC_ALL=C sort)
+done < <(find tests -type f -name '*.zsh' -print | LC_ALL=C sort)
 
 while IFS= read -r file; do
     zsh_files+=("$file")

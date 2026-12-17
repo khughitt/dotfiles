@@ -45,5 +45,6 @@ layout_allowed = [
   "tests/agent_sessions_test.py",
   "tests/bar1_guard_test.py",
   "tests/test_disk_report.py",
+  "tests/config_contracts.zsh",
   "tests/setup_and_health.zsh",
 ]

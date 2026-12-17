@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ZSH = [
     "task_json_search",
     "task_list_closed",
+    "config_contracts",
+    "noctalia_config",
     "dropbox_ignore_flux",
     "history",
     "icat_completion",

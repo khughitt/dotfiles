@@ -40,8 +40,9 @@ just check-hygiene
 
 `just test-one <runner> <args...>` accepts `pytest`, `zsh` and `nvim`, forwarding
 arguments intact through [scripts/test-one](../scripts/test-one). Use the runner and
-case that exercise the changed behavior. The setup/health integration script also
-accepts explicit test function names; no names retains its complete case set. Prose-only edits need no invented tests.
+case that exercise the changed behavior. The setup/health, config-contract and
+Noctalia-config Zsh suites also accept explicit test function names; no names retains
+each script's complete case set. Prose-only edits need no invented tests.
 For bootstrap, installed hooks, Noctalia or host interaction changes, also choose
 an explicit affected integration check before live use. Run worktree code by its
 own path; never repoint a shared launcher to test it.
@@ -54,7 +55,7 @@ syntax, links/modelines, promoted-glass consistency, generated guide regions and
 private task-record checks. Known failures still need an explicit disposition.
 
 Deliberate broad checks are `just test-full`, `TT_FORCE=1 just test-portable`, and
-`TT_FORCE=1 just check`. The full test route retains Python discovery and thirteen
+`TT_FORCE=1 just check`. The full test route retains Python discovery and fifteen
 Zsh scripts, including nested Neovim. Supplementary Noctalia checks are separate.
 `gate` composes check/test; `verify` additionally checks actual host health. A
 policy skip establishes neither a passing suite nor a healthy host.
