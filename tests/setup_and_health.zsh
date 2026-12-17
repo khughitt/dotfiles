@@ -1,6 +1,10 @@
 #!/usr/bin/env zsh
 set -euo pipefail
 unset WORKTREE_SCAN_ROOT
+for _git_var in "${(@k)parameters[(I)GIT_*]}"; do
+  unset "$_git_var"
+done
+unset _git_var
 
 repo_root=${0:A:h:h}
 source "${0:A:h}/tmp_cleanup.zsh"
@@ -25,6 +29,113 @@ fail() {
 
 make_tmpdir() {
   mktemp -d "${TMPDIR:-/tmp}/dotfiles-setup.XXXXXX"
+}
+
+assert_isolated_git_repo() {
+  local repo="$1" label="$2"
+  shift 2
+  local expected="${repo:A}"
+  [[ "$("$@" git -C "$repo" rev-parse --show-toplevel)" == "$expected" ]] || \
+    fail "${label} git top-level escaped"
+  [[ "$("$@" git -C "$repo" rev-parse --absolute-git-dir)" == "${expected}/.git" ]] || \
+    fail "${label} git directory escaped"
+  [[ "$("$@" git -C "$repo" rev-parse --path-format=absolute --git-path index)" == "${expected}/.git/index" ]] || \
+    fail "${label} git index escaped"
+}
+
+test_fixture_git_guard_rejects_escaped_index() {
+  local tmp repo output exit_status
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  repo="${tmp}/fixture repo"
+  mkdir -p "$repo/.git/objects" "$repo/.git/refs"
+  print -r -- 'ref: refs/heads/main' > "$repo/.git/HEAD"
+
+  assert_isolated_git_repo "$repo" "probe fixture" \
+    env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+  set +e
+  output=$(
+    (
+      assert_isolated_git_repo "$repo" "probe fixture" \
+        env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        GIT_INDEX_FILE="${tmp}/escaped.index"
+    ) 2>&1
+  )
+  exit_status=$?
+  set -e
+
+  (( exit_status != 0 )) || fail "fixture git guard accepted escaped GIT_INDEX_FILE"
+  [[ "$output" == *"probe fixture git index escaped"* ]] || \
+    fail "unexpected escaped-index diagnostic: ${output}"
+}
+
+test_default_dispatch_covers_every_defined_test_function() {
+  local tmp output exit_status
+  local -a reply live_names
+  live_names=("${(@ok)functions[(I)test_*]}")
+  collect_default_test_cases "${repo_root}/tests/setup_and_health.zsh"
+  (( ${reply[(Ie)test_git_packing_health_warns_for_stale_maintenance_locks]} > 0 )) || \
+    fail "default dispatch omitted test_git_packing_health_warns_for_stale_maintenance_locks"
+  (( ${#reply} == ${#live_names} )) || \
+    fail "default dispatch count ${#reply} != live test_* count ${#live_names}"
+
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home"
+  cat > "${tmp}/synthetic.zsh" <<'EOF'
+#!/usr/bin/env zsh
+set -euo pipefail
+fail() { print -u2 -- "FAIL: $*"; exit 1; }
+EOF
+  sed -n '/^collect_default_test_cases()/,/^run_suite_cases /p' \
+    "${repo_root}/tests/setup_and_health.zsh" | sed '$d' >> "${tmp}/synthetic.zsh"
+  cat >> "${tmp}/synthetic.zsh" <<'EOF'
+test_alpha() { print -r -- "ran:alpha" >> "${SYNTH_LOG}"; }
+test_beta() { print -r -- "ran:beta" >> "${SYNTH_LOG}"; }
+if [[ "${SYNTH_DEFINE_UNLISTED:-0}" == 1 ]]; then
+  eval 'test_unlisted() { :; }'
+fi
+run_suite_cases "${0:A}" "synthetic suite" "$@"
+EOF
+  chmod +x "${tmp}/synthetic.zsh"
+
+  local -a synth_env
+  synth_env=(PATH=/usr/bin:/bin HOME="${tmp}/home" USER=dotfiles-test)
+
+  output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/default.log" \
+    zsh "${tmp}/synthetic.zsh" 2>&1) || fail "synthetic default run failed: ${output}"
+  [[ "$(<"${tmp}/default.log")" == $'ran:alpha\nran:beta' ]] || \
+    fail "synthetic default run violated definition order: $(<"${tmp}/default.log")"
+  [[ "$output" == *"synthetic suite passed (2 cases)"* ]] || \
+    fail "synthetic default run summary mismatch: ${output}"
+
+  output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/single.log" \
+    zsh "${tmp}/synthetic.zsh" test_beta 2>&1) || fail "synthetic selected run failed: ${output}"
+  [[ "$(<"${tmp}/single.log")" == "ran:beta" ]] || \
+    fail "synthetic selected run ran wrong cases: $(<"${tmp}/single.log")"
+  [[ "$output" == *"synthetic suite passed (1 selected cases)"* ]] || \
+    fail "synthetic selected run summary mismatch: ${output}"
+
+  for bad in test_nonexistent fail; do
+    set +e
+    output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/bad.log" \
+      zsh "${tmp}/synthetic.zsh" "$bad" 2>&1)
+    exit_status=$?
+    set -e
+    (( exit_status != 0 )) || fail "synthetic runner accepted invalid case ${bad}"
+    [[ "$output" == *"unknown test case: ${bad}"* ]] || \
+      fail "unexpected diagnostic for ${bad}: ${output}"
+  done
+
+  set +e
+  output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/unlisted.log" SYNTH_DEFINE_UNLISTED=1 \
+    zsh "${tmp}/synthetic.zsh" 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "synthetic runner silently skipped dynamically defined test_unlisted"
+  [[ "$output" == *"defined test_* functions missing from default dispatch"*"test_unlisted"* ]] || \
+    fail "unexpected diagnostic for unlisted test: ${output}"
 }
 
 test_tmp_cleanup_is_centralized() {
@@ -610,10 +721,7 @@ EOF
       PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1)
     mkdir -p "${tmp}/home/d/hostkit/.git/objects" "${tmp}/home/d/hostkit/.git/refs"
     printf 'ref: refs/heads/main\n' > "${tmp}/home/d/hostkit/.git/HEAD"
-    [[ "$(env -i "${git_env[@]}" git -C "${tmp}/home/d/hostkit" rev-parse --show-toplevel)" == \
-        "${tmp}/home/d/hostkit" ]] || fail "hostkit fixture git top-level escaped"
-    [[ "$(env -i "${git_env[@]}" git -C "${tmp}/home/d/hostkit" rev-parse --absolute-git-dir)" == \
-        "${tmp}/home/d/hostkit/.git" ]] || fail "hostkit fixture git directory escaped"
+    assert_isolated_git_repo "${tmp}/home/d/hostkit" "hostkit fixture" env -i "${git_env[@]}"
     env -i "${git_env[@]}" git -C "${tmp}/home/d/hostkit" -c init.defaultBranch=main init -q
   fi
   install_test_stubs "$tmp"
@@ -2807,9 +2915,7 @@ test_dotfiles_health_flags_files_the_tree_does_not_own() {
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "${fixture}/lib/"
   mkdir -p "$fixture/.git/objects" "$fixture/.git/refs"
   print -r -- 'ref: refs/heads/main' > "$fixture/.git/HEAD"
-  [[ "$(run_fixture_command "$tmp" git -C "$fixture" rev-parse --show-toplevel)" == "${fixture:A}" &&
-     "$(run_fixture_command "$tmp" git -C "$fixture" rev-parse --absolute-git-dir)" == "${fixture:A}/.git" ]] || \
-    fail "Kitty leak-check fixture does not have an isolated Git repository"
+  assert_isolated_git_repo "$fixture" "Kitty leak-check fixture" run_fixture_command "$tmp"
   run_fixture_command "$tmp" git -C "$fixture" -c init.defaultBranch=main init -q
   print -r -- 'tracked' > "${fixture}/kitty/kitty.conf"
   run_fixture_command "$tmp" git -C "$fixture" add kitty/kitty.conf
@@ -3168,10 +3274,7 @@ test_git_packing_health_warns_for_stale_maintenance_locks() {
     repo="${tmp}/home/d/$name"
     mkdir -p "$repo/.git/objects" "$repo/.git/refs"
     print -- 'ref: refs/heads/main' > "$repo/.git/HEAD"
-    [[ "$(run_fixture_command "$tmp" git -C "$repo" rev-parse --show-toplevel)" == "$repo" ]] ||
-      fail "fixture Git top level escaped"
-    [[ "$(run_fixture_command "$tmp" git -C "$repo" rev-parse --absolute-git-dir)" == "$repo/.git" ]] ||
-      fail "fixture Git directory escaped"
+    assert_isolated_git_repo "$repo" "fixture" run_fixture_command "$tmp"
   done
 
   repo="${tmp}/home/d/stale repo"
@@ -3999,129 +4102,53 @@ EOF
   done
 }
 
+collect_default_test_cases() {
+  local script_path="$1" line fn_name
+  local -a ordered missing
+  local -A seen live
+  for fn_name in "${(@ok)functions[(I)test_*]}"; do
+    live[$fn_name]=1
+  done
+  while IFS= read -r line; do
+    if [[ "$line" =~ '^(function[[:space:]]+)?(test_[A-Za-z0-9_]+)[[:space:]]*(\(\))?[[:space:]]*[{]' ]]; then
+      fn_name="${match[2]}"
+      if (( ${+live[$fn_name]} && ! ${+seen[$fn_name]} )); then
+        ordered+=("$fn_name")
+        seen[$fn_name]=1
+      fi
+    fi
+  done < "$script_path"
+  for fn_name in "${(@ok)live}"; do
+    (( ${+seen[$fn_name]} )) || missing+=("$fn_name")
+  done
+  (( ${#missing} == 0 )) || \
+    fail "defined test_* functions missing from default dispatch in ${script_path}: ${(j:, :)missing}"
+  (( ${#ordered} > 0 )) || fail "no test_* functions found in ${script_path}"
+  reply=("${ordered[@]}")
+}
+
 # Keep the default integration set; explicit names exercise one receiver without
 # unrelated shell/desktop prerequisites. Arguments name functions, never shell text.
-if (( $# )); then
-  for test_case in "$@"; do
-    [[ "$test_case" == test_* ]] && (( ${+functions[$test_case]} )) || fail "unknown test case: $test_case"
+run_suite_cases() {
+  local script_path="$1" suite_label="$2" test_case
+  shift 2
+  if (( $# )); then
+    for test_case in "$@"; do
+      [[ "$test_case" == test_* ]] && (( ${+functions[$test_case]} )) || \
+        fail "unknown test case: $test_case"
+      "$test_case"
+    done
+    print -- "${suite_label} passed ($# selected cases)"
+    return 0
+  fi
+
+  local -a reply default_cases
+  collect_default_test_cases "$script_path"
+  default_cases=("${reply[@]}")
+  for test_case in "${default_cases[@]}"; do
     "$test_case"
   done
-  print -- "setup and health tests passed ($# selected cases)"
-  exit 0
-fi
+  print -- "${suite_label} passed (${#default_cases} cases)"
+}
 
-test_tmp_cleanup_runs_only_at_process_exit
-
-test_git_packing_setup_is_scoped_idempotent_and_dry_run_safe
-test_git_packing_health_reports_missing_and_stale_without_repair
-
-test_tmp_cleanup_is_centralized
-test_setup_and_health_install_safe_noctalia_stubs
-test_bash_config_is_native_and_minimal
-test_glow_theme_renders_color
-test_noctalia_lsd_theme_is_consumed
-test_noctalia_theme_tests_leave_the_live_state_alone
-test_noctalia_v5_config_contract
-test_noctalia_template_hook_markers_are_reproducible
-test_compositors_use_noctalia_v5
-test_niri_spawns_new_ohai_without_old_spawns
-test_setup_and_health_link_registered_ohai_without_toast_template
-test_active_noctalia_code_has_no_v4_ipc
-test_active_noctalia_code_has_no_v4_ipc_fails_on_scan_error
-test_noctalia_builtin_hooks_leave_managed_configs_unchanged
-test_zsh_pager_is_ansi_aware
-test_zshenv_keeps_inherited_xdg_roots
-test_zshenv_defaults_unset_xdg_roots
-test_setup_dry_run_link_only_does_not_write_home
-test_setup_link_only_creates_expected_links_without_external_clones
-test_setup_shell_generates_static_zsh_completions
-test_setup_dry_run_can_enable_user_timers
-test_setup_only_runs_selected_phase
-test_setup_only_accepts_multiple_phases
-test_setup_only_rejects_unknown_phase
-test_dotfiles_health_flags_a_copied_install
-test_noctalia_plugin_phase_links_and_enables_exact_ids
-test_default_setup_does_not_require_live_noctalia
-test_noctalia_plugin_phase_fails_when_ipc_is_unavailable
-test_noctalia_plugin_phase_requires_prism_source
-test_noctalia_plugin_phase_requires_wali_source
-test_noctalia_plugin_phase_requires_resource_source
-test_noctalia_plugin_phase_requires_familiar_source
-test_familiar_plugin_health_failures
-test_familiar_attention_unit_is_supervised_and_started_by_niri
-test_resource_alert_health_failures
-test_dotfiles_health_skips_prism_when_unconfigured
-test_dotfiles_health_fails_missing_noctalia_config
-test_dotfiles_health_fails_wrong_noctalia_plugin_link
-test_dotfiles_health_fails_stale_noctalia_plugin_manifest
-test_dotfiles_health_fails_when_wali_plugin_is_not_enabled
-test_dotfiles_health_fails_when_prism_plugin_is_not_enabled
-test_dotfiles_health_fails_when_plugin_list_is_unavailable
-test_dotfiles_health_offline_flag_skips_only_plugin_ipc
-test_dotfiles_health_skips_noctalia_on_macos
-test_prism_launcher_survives_relocated_dotfiles_checkout
-test_dotfiles_health_fails_unknown_host_wrong_prism_marker_without_doctor
-test_dotfiles_health_fails_unknown_host_dangling_prism_marker_without_doctor
-test_dotfiles_health_fails_wrong_prism_link_without_running_doctor
-test_dotfiles_health_ignores_brave_runtime_symlinks
-test_dotfiles_health_ignores_unmanaged_config_symlinks
-test_dotfiles_health_checks_enabled_user_timer
-test_dotfiles_health_fails_stale_wali_timer_wants_link
-test_setup_links_retention_units_without_enabling_them
-test_dotfiles_health_reports_disabled_retention_as_prepared
-test_dotfiles_health_fails_a_retention_unit_outside_the_hostkit_checkout
-test_dotfiles_health_does_not_call_missing_retention_links_prepared
-test_dotfiles_health_reports_retention_prepared_beside_unrelated_failures
-test_dotfiles_health_checks_an_enabled_retention_timer
-test_setup_links_convergence_units_without_enabling_them
-test_dotfiles_health_reports_disabled_convergence_as_prepared
-test_dotfiles_health_does_not_call_missing_convergence_links_prepared
-test_dotfiles_health_checks_an_enabled_convergence_timer
-test_dotfiles_health_validates_the_convergence_wants_link
-test_dotfiles_health_fails_a_convergence_unit_outside_the_hostkit_checkout
-test_noctalia_v5_config_is_installed_and_validated
-test_setup_graphical_config_hands_material_ownership_to_prism
-test_setup_renders_the_theme_when_the_output_is_empty
-test_setup_names_the_theme_command_when_noctalia_is_down
-test_setup_graphical_config_links_wali_config_for_known_host
-test_clean_graphical_setup_creates_the_generated_theme_stubs
-test_dotfiles_health_accepts_prism_runtime
-test_dotfiles_health_checks_wali_config_link
-test_dotfiles_health_rejects_missing_or_external_prism_contexts
-test_dotfiles_health_flags_files_the_tree_does_not_own
-test_dotfiles_health_fails_when_prism_doctor_fails
-test_dotfiles_health_rejects_noctalia_config_warning
-test_dotfiles_health_rejects_noctalia_template_state_override
-test_dotfiles_health_rejects_competing_wallpaper_rotators
-test_dotfiles_health_resolves_its_root_through_a_symlinked_path
-test_setup_dropbox_ignore_phase_marks_declared_paths
-test_setup_dropbox_ignore_phase_dry_run_writes_nothing
-test_dotfiles_health_fails_unmarked_declared_dropbox_ignore
-test_dotfiles_health_fails_wrong_opencode_theme_link
-test_dotfiles_health_rejects_symlinked_opencode_local
-test_setup_continues_past_a_failing_phase
-test_preflight_reports_every_unmet_prerequisite_without_mutating
-test_preflight_reads_prism_sink_requirements
-test_kitty_os_overrides_are_selected_per_host
-test_setup_kitty_phase_links_nothing_into_the_tree
-
-test_setup_links_hostkit_policies_for_known_host
-test_setup_hostkit_policy_phase_links_only_the_policies
-test_setup_common_config_phase_leaves_hostkit_policies_alone
-test_health_fails_when_hostkit_config_missing_or_scan_root_diverges
-test_health_fails_when_host_budget_missing_or_policy_invalid
-test_health_checks_the_installed_governor_policy
-
-test_mindful_owner_delegates_to_exact_home_launcher
-test_mindful_owner_failure_is_a_health_failure
-test_mindful_owner_skip_systemd_keeps_launcher_probe
-test_mindful_partial_markers_cannot_hide_a_missing_launcher
-test_setup_keeps_owner_links_and_never_recreates_donor_runtime
-
-test_setup_converts_bin_directory_and_links_tracked_scripts
-test_setup_and_health_enforce_manifests_and_retired_configs
-test_setup_migrates_legacy_yazi_symlink_across_full_phase_order
-test_setup_backs_up_existing_regular_configs_and_refuses_existing_bak
-test_setup_and_launchers_resolve_registered_checkouts_outside_home_d
-
-print -- "setup and health tests passed"
+run_suite_cases "${0:A}" "setup and health tests" "$@"
