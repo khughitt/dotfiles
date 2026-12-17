@@ -254,4 +254,20 @@ test_niri_spawns_new_ohai_without_old_spawns() {
   fi
 }
 
+test_zshenv_omits_retired_rofi_proj_dir() {
+  local zshenv="${repo_root}/zshenv"
+  local tmp output
+
+  ! rg -q 'ROFI_PROJ_DIR' "$zshenv" || \
+    fail "zshenv still exports retired ROFI_PROJ_DIR"
+
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home"
+  output=$(env -i HOME="${tmp}/home" USER=dotfiles-test PATH=/usr/bin:/bin \
+    DOTFILES="$repo_root" \
+    zsh -fc 'source "$1" && [[ -z "${ROFI_PROJ_DIR+x}" ]]' zsh "$zshenv" 2>&1) || \
+    fail "sourcing zshenv failed or defined retired ROFI_PROJ_DIR: ${output}"
+}
+
 run_suite_cases "${0:A}" "config contract tests" "$@"
