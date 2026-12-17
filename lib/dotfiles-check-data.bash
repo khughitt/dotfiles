@@ -31,7 +31,6 @@ zsh_files=(
     shell/aliases
     shell/audio
     shell/functions
-    shell/functions.d/dropbox.zsh
     shell/fzf
     shell/history
     shell/macos
@@ -39,16 +38,12 @@ zsh_files=(
     shell/ubuntu
     shell/vconsole
     shell/zoxide
-    tests/dropbox_ignore_flux.zsh
-    tests/history.zsh
-    tests/secrets_check.zsh
-    tests/setup_and_health.zsh
-    tests/dotfiles_check.zsh
-    tests/justfile.zsh
-    tests/layout_check.zsh
-    tests/tmp_cleanup.zsh
 )
 
 while IFS= read -r file; do
     zsh_files+=("$file")
-done < <(find shell -path 'shell/private' -prune -o -path 'shell/local' -prune -o -type f -name '*.zsh' -print | sort)
+done < <(find tests -maxdepth 1 -type f -name '*.zsh' -print | LC_ALL=C sort)
+
+while IFS= read -r file; do
+    zsh_files+=("$file")
+done < <(find shell -path 'shell/private' -prune -o -path 'shell/local' -prune -o -type f -name '*.zsh' -print | LC_ALL=C sort)
