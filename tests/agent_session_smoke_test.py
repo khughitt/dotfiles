@@ -39,23 +39,13 @@ def smoke_tool():
     return module
 
 
-def test_terminal_probe_requires_all_descriptors_and_controlling_terminal(tmp_path):
+def test_smoke_module_omits_retired_terminal_probe():
     smoke = smoke_tool()
-    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
-    code = """import json, os
-try:
-    with open("/dev/tty") as terminal:
-        foreground = os.tcgetpgrp(terminal.fileno()) == os.getpgrp()
-except OSError:
-    foreground = False
-print(json.dumps(dict(tty=[os.isatty(fd) for fd in (0,1,2)], foreground=foreground, token=input())))
-raise SystemExit(7)
-"""
-    result = smoke.terminal_round_trip([sys.executable, "-c", code], env, tmp_path)
-    assert result["tty"] == [True, True, True]
-    lose_stderr = "import os; os.dup2(os.open(os.devnull, os.O_WRONLY), 2);\n"
-    with pytest.raises(RuntimeError, match="terminal"):
-        smoke.terminal_round_trip([sys.executable, "-c", lose_stderr + code], env, tmp_path)
+    for retired in ("terminal_round_trip", "TERMINAL_TOKEN", "errno", "pty"):
+        assert not hasattr(smoke, retired), f"retired symbol {retired} still exposed"
+    for retained in ("select", "limit_report", "placement", "saturation",
+                     "assess_sample", "check_scope", "cleanup", "worker_pool"):
+        assert hasattr(smoke, retained), f"governor smoke symbol {retained} missing"
 
 
 @pytest.mark.parametrize(("usage", "throttles", "expected"), [
