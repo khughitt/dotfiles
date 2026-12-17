@@ -1,5 +1,6 @@
 """Exercise the real front doors; replace only expensive leaf commands."""
 
+import importlib.util
 import json
 import os
 import signal
@@ -17,12 +18,22 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 OFF = 'automatic_broad = false\nbroad_targets = ["test", "check-code", "test-portable"]\n'
 ON = OFF.replace("false", "true")
-ZSH = [
-    "task_json_search", "dropbox_ignore_flux", "history",
-    "icat_completion", "glow_completion", "secrets_check", "setup_and_health",
-    "dotfiles_check", "layout_check", "justfile", "console_keymap",
-    "tmux_copy_output",
-]
+
+
+def load_test_suite_module():
+    spec = importlib.util.spec_from_file_location("dotfiles_test_suite", ROOT / "scripts/test-suite.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def top_level_zsh_tests():
+    return sorted(
+        path.stem
+        for path in (ROOT / "tests").glob("*.zsh")
+        if path.is_file() and path.name != "tmp_cleanup.zsh"
+    )
 
 EMIT = '''import json, os, pathlib, sys
 name = pathlib.Path(sys.argv[0]).name
@@ -272,17 +283,46 @@ def test_precommit_conservative_for_renamed_document(door):
 
 
 def test_full_inventory_and_retained_junit(door):
+    suite = load_test_suite_module()
+    real_zsh = top_level_zsh_tests()
+    assert len(suite.ZSH) == len(set(suite.ZSH)), "duplicate ZSH entries in scripts/test-suite.py"
+    assert sorted(suite.ZSH) == real_zsh, "scripts/test-suite.py ZSH drifted from top-level tests/*.zsh"
     p = door.script()
     assert p.returncode == 0, p.stderr
     events = door.events()
     assert events[0]["argv"][:4] == ["run", "--frozen", "pytest", "-q"]
-    assert [e["argv"] for e in events[1:]] == [[f"tests/{n}.zsh"] for n in ZSH]
+    assert [e["argv"] for e in events[1:]] == [[f"tests/{n}.zsh"] for n in suite.ZSH]
     evidence = Path(door.env["EVIDENCE_DIR"])
     assert (evidence / "pytest.xml").read_text().count("testcase") == 2
     rows = [json.loads(s) for s in (evidence / "phases.jsonl").read_text().splitlines()]
-    assert len(rows) == 26
-    assert [r["event"] for r in rows] == ["start", "end"] * 13
+    expected_phases = 1 + len(real_zsh)
+    assert len(rows) == 2 * expected_phases
+    assert [r["event"] for r in rows] == ["start", "end"] * expected_phases
     assert all(r["exit"] == 0 for r in rows if r["event"] == "end")
+
+
+def test_check_data_discovers_all_top_level_zsh_files_without_duplicates(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    result = subprocess.run(
+        ["/bin/bash", "-c", 'source lib/dotfiles-check-data.bash && printf "%s\\n" "${zsh_files[@]}"'],
+        cwd=ROOT,
+        env={"PATH": "/usr/bin:/bin", "HOME": str(home), "USER": "check-data-fixture", "LC_ALL": "C"},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    zsh_files = result.stdout.splitlines()
+    duplicates = sorted({name for name in zsh_files if zsh_files.count(name) > 1})
+    assert not duplicates, f"duplicate entries in zsh_files: {duplicates}"
+    expected_tests = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "tests").glob("*.zsh")
+        if path.is_file()
+    }
+    missing = sorted(expected_tests - set(zsh_files))
+    assert not missing, f"top-level tests/*.zsh omitted from zsh_files: {missing}"
 
 
 def test_full_phase_failure_stops_inventory(door):
