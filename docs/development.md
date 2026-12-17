@@ -54,7 +54,7 @@ syntax, links/modelines, promoted-glass consistency, generated guide regions and
 private task-record checks. Known failures still need an explicit disposition.
 
 Deliberate broad checks are `just test-full`, `TT_FORCE=1 just test-portable`, and
-`TT_FORCE=1 just check`. The full test route retains Python discovery and twelve
+`TT_FORCE=1 just check`. The full test route retains Python discovery and thirteen
 Zsh scripts, including nested Neovim. Supplementary Noctalia checks are separate.
 `gate` composes check/test; `verify` additionally checks actual host health. A
 policy skip establishes neither a passing suite nor a healthy host.

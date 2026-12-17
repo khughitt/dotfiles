@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 ZSH = [
     "task_json_search",
+    "task_list_closed",
     "dropbox_ignore_flux",
     "history",
     "icat_completion",
