@@ -60,7 +60,7 @@ validate kernel, boot, device or other classes.
 - **Scope:** system
 - **Observed:** 2026-12-17
 - **Installed path:** `/etc/tmpfiles.d/ssd3-tmp.conf`
-- **Effective value:** `e /mnt/ssd3/tmp - - - 10d`: contents unused for ten days are deleted daily; the directory's owner and mode are left alone, and a missing directory is not created
+- **Effective value:** `e /mnt/ssd3/tmp - - - 10d`: a daily run deletes what was not created or changed for ten days (the mount is `noatime`, so reading a file does not keep it); the directory's owner and mode are left alone, and a missing directory is not created
 - **Inspect:** `systemd-tmpfiles --cat-config | grep ssd3/tmp`
 - **Mechanism:** `systemd-tmpfiles-clean.timer` starts `systemd-tmpfiles-clean.service` daily, which runs `systemd-tmpfiles --clean` as root over every `tmpfiles.d` file
 - **Winning source:** `/etc/tmpfiles.d/ssd3-tmp.conf` is the only source naming the path
@@ -70,7 +70,7 @@ validate kernel, boot, device or other classes.
 - **Tracked source:** `hosts/titan/etc/tmpfiles.d/ssd3-tmp.conf`
 - **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
 - **Persistence:** service-managed — read at every daily run; nothing to reload
-- **Previous value:** the same ten-day policy run by a user unit, `ssd3-tmp-clean.timer`, retired 2026-12-17
+- **Previous value:** the same ten-day policy run by a user unit, `ssd3-tmp-clean.timer`, retired 2026-12-17. A host that still has it: `systemctl --user disable --now ssd3-tmp-clean.timer`, remove the remaining `ssd3-tmp-clean.*` links from `~/.config/systemd/user/`, then `systemctl --user daemon-reload` and `systemctl --user reset-failed ssd3-tmp-clean.service`
 - **Vendor default:** none for this path; `/tmp` uses `q /tmp 1777 root root 10d` (`/usr/lib/tmpfiles.d/tmp.conf`, systemd 262.2-1)
 - **Restore:** (1) `sudo rm /etc/tmpfiles.d/ssd3-tmp.conf` stops the ageing from the next run; (2) readback: the `Inspect` command prints nothing; deleted files do not come back; no reboot needed
 - **Validation:** not validated — procedure written, not run
