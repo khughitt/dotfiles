@@ -109,6 +109,60 @@ class HomeTests(unittest.TestCase):
         self.assertEqual(gone["state"], "unavailable")
         self.assertEqual(gone["entries"], [])
 
+    def test_store_resident_evidence_and_clones_are_not_orphans(self):
+        # Task evidence: second component is a task id (direct and nested, min/max prefix lengths).
+        fill(self.work / "proj" / "proj-0a1b2c" / "rehearsal" / "repo" / ".worktrees" / "wt" / "f", 1)
+        fill(self.work / "proj" / "ab-0a1b2c" / ".venv" / "lib", 1)
+        fill(self.work / "proj" / "a1234567-0a1b2c" / ".venv" / "lib", 1)
+        # Store-resident clones: ancestor strictly inside WORK_ROOT holds .git (dir or file).
+        clone = self.work / "vendor" / "checkout"
+        (clone / ".git").mkdir(parents=True)
+        fill(clone / ".venv" / "lib", 1)
+        fill(clone / "routes" / "target" / "page", 1)
+        linked_wt = self.work / "vendor" / "linked-wt"
+        linked_wt.mkdir(parents=True)
+        (linked_wt / ".git").write_text("gitdir: ../checkout/.git/worktrees/linked-wt\n")
+        fill(linked_wt / ".venv" / "lib", 1)
+
+        wr = report.work_root(str(self.work), self.home / "d")
+        rows = {(e["repo"], e["name"]): e for e in wr["entries"]}
+        for key in (
+            ("proj/proj-0a1b2c/rehearsal/repo", ".worktrees"),
+            ("proj/ab-0a1b2c", ".venv"),
+            ("proj/a1234567-0a1b2c", ".venv"),
+            ("vendor/checkout", ".venv"),
+            ("vendor/checkout/routes", "target"),
+            ("vendor/linked-wt", ".venv"),
+        ):
+            with self.subTest(entry=key):
+                self.assertIn(key, rows)
+                self.assertFalse(rows[key]["orphan"])
+        self.assertTrue(rows[("gone", "target")]["orphan"])
+
+    def test_names_like_task_ids_and_store_root_git_still_flag_orphan(self):
+        # A .git directly at WORK_ROOT itself is not an ancestor inside the store.
+        (self.work / ".git").mkdir()
+        rels = (
+            "proj/proj-0a1b2",
+            "proj/proj-0a1b2c3",
+            "proj/proj-0a1b2g",
+            "proj/0a1b2c",
+            "proj-0a1b2c",
+            "proj/sub/proj-0a1b2c",
+            "proj/p-0a1b2c",
+            "proj/ninechars-0a1b2c",
+            "proj/Proj-0a1b2c",
+        )
+        for rel in rels:
+            fill(self.work / rel / ".venv" / "lib", 1)
+
+        wr = report.work_root(str(self.work), self.home / "d")
+        rows = {(e["repo"], e["name"]): e for e in wr["entries"]}
+        self.assertTrue(rows[("gone", "target")]["orphan"])
+        for rel in rels:
+            with self.subTest(rel=rel):
+                self.assertTrue(rows[(rel, ".venv")]["orphan"])
+
     def test_volumes_from_a_mounts_file(self):
         mounts = self.base / "mounts"
         mounts.write_text(

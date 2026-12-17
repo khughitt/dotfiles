@@ -14,6 +14,8 @@ Five sections, all by default, `--section NAME` (repeatable) for a subset:
                here but under work-root, where they point
     work-root  $WORK_ROOT by repository: each external .worktrees, .venv or target with
                its size, and `orphan` when no directory under ~/d stands behind it
+               (task evidence under <project>/<task-id>/ and store-resident clones are
+               exempt, matching work-link)
     inotify    watches and instances held by this user's processes against
                fs.inotify.max_user_watches and max_user_instances, top holders first;
                the case where df shows free space and user units fail with ENOSPC
@@ -35,6 +37,7 @@ import datetime
 import json
 import os
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -43,6 +46,7 @@ import sys
 SECTIONS = ("volumes", "hotspots", "work-root", "inotify", "services")
 INTERMEDIATES = (".venv", ".worktrees", "node_modules", "target")
 WORK_ROOT_NAMES = (".worktrees", ".venv", "target")
+TASK_ID_RE = re.compile(r"[a-z][a-z0-9]{1,7}-[0-9a-f]{6}")
 PRUNE = {".git", ".dropbox.cache"}
 UNITS = ("work-link.service", "work-link.timer")
 
@@ -156,9 +160,24 @@ def hotspots(home, cache_dir, n):
     return out
 
 
+def is_store_resident(root, rel):
+    """True for store-owned content with no checkout behind it, matching work-link:
+    task evidence under <project>/<task-id>/ or a Git clone inside the store."""
+    parts = rel.parent.parts
+    if len(parts) >= 2 and TASK_ID_RE.fullmatch(parts[1]):
+        return True
+    cur = root / rel.parent
+    while cur != root:
+        if (cur / ".git").exists():
+            return True
+        cur = cur.parent
+    return False
+
+
 def work_root(root, scan_root):
     """$WORK_ROOT by repository. `state` follows work-link: unconfigured, available,
-    unavailable. An entry is `orphan` when nothing under ~/d stands at its relative path."""
+    unavailable. An entry is `orphan` when nothing under ~/d stands at its relative path
+    and it is not store-resident (task evidence or a clone inside the store)."""
     if root is None:
         return {"root": None, "state": "unconfigured", "entries": []}
     root = pathlib.Path(root)
@@ -172,7 +191,7 @@ def work_root(root, scan_root):
         repo = str(rel.parent)
         entries.append({
             "repo": repo, "name": rel.name, "path": path, "bytes": size,
-            "orphan": not (scan_root / repo).is_dir(),
+            "orphan": not (scan_root / repo).is_dir() and not is_store_resident(root, rel),
         })
     entries.sort(key=lambda e: -e["bytes"])
     return {"root": str(root), "state": "available", "entries": entries}
