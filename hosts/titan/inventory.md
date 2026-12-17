@@ -37,6 +37,7 @@ validate kernel, boot, device or other classes.
 | /etc/systemd/system/timers.target.wants/fstrim.timer | Periodic TRIM |
 | /etc/systemd/system/timers.target.wants/paccache.timer | Package cache cleanup timer |
 | /etc/systemd/zram-generator.conf | Compressed swap (zram0) |
+| /etc/tmpfiles.d/ssd3-tmp.conf | TMPDIR ageing |
 | /etc/udev/rules.d/90-audio-usb-nosuspend.rules | USB audio autosuspend (PreSonus 194f:0109) |
 | /usr/local/bin/gpu-fan-curve | GPU fan curve service |
 | /usr/local/bin/kernel-gate | kernel-gate hook and configuration |
@@ -53,6 +54,26 @@ validate kernel, boot, device or other classes.
 | /usr/lib/sysctl.d/10-arch.conf | Virtual memory map count |
 
 ## Settings
+
+### TMPDIR ageing
+
+- **Scope:** system
+- **Observed:** 2026-12-17
+- **Installed path:** `/etc/tmpfiles.d/ssd3-tmp.conf`
+- **Effective value:** `e /mnt/ssd3/tmp - - - 10d`: contents unused for ten days are deleted daily; the directory's owner and mode are left alone, and a missing directory is not created
+- **Inspect:** `systemd-tmpfiles --cat-config | grep ssd3/tmp`
+- **Mechanism:** `systemd-tmpfiles-clean.timer` starts `systemd-tmpfiles-clean.service` daily, which runs `systemd-tmpfiles --clean` as root over every `tmpfiles.d` file
+- **Winning source:** `/etc/tmpfiles.d/ssd3-tmp.conf` is the only source naming the path
+- **Purpose:** `shell/local/titan.env.zsh` points TMPDIR at `/mnt/ssd3/tmp`, which no packaged rule ages; root is needed because a user-run cleaner fails with exit 73 on directories that test fixtures sealed read-only and on root-owned container output
+- **Confidence:** traced
+- **Package owner:** none
+- **Tracked source:** `hosts/titan/etc/tmpfiles.d/ssd3-tmp.conf`
+- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Persistence:** service-managed — read at every daily run; nothing to reload
+- **Previous value:** the same ten-day policy run by a user unit, `ssd3-tmp-clean.timer`, retired 2026-12-17
+- **Vendor default:** none for this path; `/tmp` uses `q /tmp 1777 root root 10d` (`/usr/lib/tmpfiles.d/tmp.conf`, systemd 262.2-1)
+- **Restore:** (1) `sudo rm /etc/tmpfiles.d/ssd3-tmp.conf` stops the ageing from the next run; (2) readback: the `Inspect` command prints nothing; deleted files do not come back; no reboot needed
+- **Validation:** not validated — procedure written, not run
 
 ### Dirty writeback thresholds
 

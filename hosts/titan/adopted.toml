@@ -17,6 +17,10 @@ source = "etc/sysctl.d/96-titan-inotify.conf"
 installed = "/etc/sysctl.d/96-titan-inotify.conf"
 
 [[file]]
+source = "etc/tmpfiles.d/ssd3-tmp.conf"
+installed = "/etc/tmpfiles.d/ssd3-tmp.conf"
+
+[[file]]
 source = "etc/udev/rules.d/90-audio-usb-nosuspend.rules"
 installed = "/etc/udev/rules.d/90-audio-usb-nosuspend.rules"
 

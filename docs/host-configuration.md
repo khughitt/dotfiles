@@ -48,6 +48,12 @@ For the inotify watch limit, install and apply the later file last:
 writeback tuning. See [titan's inventory](../hosts/titan/inventory.md) for
 current settings and restoration steps.
 
+To have the system's daily cleaner age titan's TMPDIR, install its rule; the next
+run reads it, and starting the service runs it now:
+
+    sudo install -D -o root -g root -m 644 hosts/titan/etc/tmpfiles.d/ssd3-tmp.conf /etc/tmpfiles.d/ssd3-tmp.conf
+    sudo systemctl start systemd-tmpfiles-clean.service
+
 Reinsert a block between its markers by hand, then confirm it with `just drift`.
 
 ## Job governor units
