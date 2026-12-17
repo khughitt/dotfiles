@@ -144,7 +144,9 @@ A checkout outside the synced tree is reported `outside` and remains in-tree.
 /dev-backed volume with percent and free bytes; the top-N under the hot spots (`~/.cache`,
 `$CACHE_DIR`, the `~/.codex` and `~/.claude` session stores, and the `.venv`,
 `.worktrees`, `node_modules` and `target` directories still inside `~/d`); `$WORK_ROOT` by
-repository with external entries no checkout stands behind marked `orphan`; inotify
+repository with external entries no checkout stands behind marked `orphan` (leaving
+store-resident task evidence under `<project>/<task-id>/` and clones placed in the store
+itself unmarked, matching `work-link`); inotify
 watches and instances held by this user's processes against the sysctl limits (the case
 where `df` shows free space and user units fail with `ENOSPC`); and the state of
 `work-link.service`, whose failure is the drift signal for checkout-local storage. It
