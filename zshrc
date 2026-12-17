@@ -82,7 +82,10 @@ _ksi=${KITTY_INSTALLATION_DIR:-/usr/lib/kitty}/shell-integration/zsh/kitty-integ
 if [[ -n $TMUX && -r $_ksi ]]; then
     # Read, then unset, by the integration at the first prompt: not just while sourcing.
     KITTY_SHELL_INTEGRATION="no-cursor no-title no-cwd no-sudo"
-    source $_ksi
+    # A function, not a script: sourced, its `emulate -L` would reset this shell's options.
+    autoload -Uz -- $_ksi
+    kitty-integration
+    unfunction kitty-integration
 fi
 unset _ksi
 
