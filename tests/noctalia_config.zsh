@@ -252,4 +252,11 @@ test_noctalia_builtin_hooks_leave_managed_configs_unchanged() {
   done
 }
 
+test_noctalia_v5_tree_omits_in_tree_v4_plugins() {
+  [[ ! -e "${repo_root}/noctalia/plugins" ]] || \
+    fail "retired Noctalia v4 in-tree plugins directory still exists at noctalia/plugins"
+  ! rg -q 'noctalia/plugins' "${repo_root}/.gitignore" || \
+    fail ".gitignore still carries retired noctalia/plugins rule"
+}
+
 run_suite_cases "${0:A}" "Noctalia config tests" "$@"
