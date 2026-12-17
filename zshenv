@@ -132,9 +132,6 @@ export BUN_INSTALL_CACHE_DIR="$CACHE_DIR/bun/install/cache"
 # ripgrep
 export RIPGREP_CONFIG_PATH="$DOTFILES/ripgreprc"
 
-# rofi x proj
-export ROFI_PROJ_DIR="$DOTFILES/rofi/rofi-proj"
-
 # uv
 export UV_CONCURRENT_DOWNLOADS=3
 
