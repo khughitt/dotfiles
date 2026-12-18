@@ -21,6 +21,12 @@ def unit(suffix):
     return parsed
 
 
+def seconds(value):
+    if value.endswith("min"):
+        return 60 * int(value.removesuffix("min"))
+    return int(value.removesuffix("s"))
+
+
 @pytest.fixture
 def git(tmp_path):
     repo = tmp_path / "records"
@@ -57,12 +63,12 @@ def test_job_runs_hourly_on_the_publishing_host():
 
 
 def test_a_passing_lock_is_retried_and_a_stale_one_fails_the_unit(git):
-    """Three starts fit in the limit window, and the next hourly run starts after it."""
+    """Even starts that all time out reach the limit, and the next hourly run is past it."""
     service = unit("service")
     assert service["Service"]["Restart"] == "on-failure"
-    assert service["Service"]["RestartSec"] == "1min"
-    assert service["Unit"]["StartLimitBurst"] == "3"
-    assert service["Unit"]["StartLimitIntervalSec"] == "30min"
+    attempt = sum(seconds(service["Service"][key]) for key in ("TimeoutStartSec", "TimeoutStopSec", "RestartSec"))
+    window = seconds(service["Unit"]["StartLimitIntervalSec"])
+    assert int(service["Unit"]["StartLimitBurst"]) * attempt < window < 3600
 
     git("hash-object", "-w", "--stdin", stdin="kept\n")
     lock = git.repo / ".git/objects/pack/multi-pack-index.lock"

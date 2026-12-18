@@ -17,6 +17,7 @@ Restart=on-failure
 RestartSec=1min
 Nice=10
 IOSchedulingClass=idle
-TimeoutStartSec=10min
+# Three starts that all time out still fall inside the start limit window.
+TimeoutStartSec=5min
 TimeoutStopSec=15s
 KillMode=control-group

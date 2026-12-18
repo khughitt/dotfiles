@@ -166,7 +166,7 @@ gated_timer_ready() {
 # shows an overdue job, whichever way its timer stopped; Git's own packing threshold
 # is 6700, about three hours of the busiest writing.
 check_records_pack() {
-    local unit="${DOTS_HOME}/systemd/user/records-pack.service" limit=6700 repo count loose
+    local unit="${DOTS_HOME}/systemd/user/records-pack.service" limit=6700 repo count loose expire
     [[ "$(hostname)" == "$(sed -n 's/^ConditionHost=//p' "$unit")" ]] || return 0
     if systemctl --user is-enabled records-pack.timer >/dev/null 2>&1 &&
         systemctl --user is-active --quiet records-pack.timer; then
@@ -178,7 +178,14 @@ check_records_pack() {
         fail "records-pack.service failed; see journalctl --user -u records-pack.service"
     fi
     repo="$(sed -n 's/^WorkingDirectory=//p' "$unit")"
-    if ! count="$(git -C "$repo" count-objects 2>&1)"; then
+    expire="$(git -C "$repo" config --get gc.pruneExpire)" || expire=unset
+    if [[ "$expire" == never ]]; then
+        pass "records repository keeps unreachable objects"
+    else
+        fail "records repository lets Git expire packed unreachable objects (gc.pruneExpire: ${expire}); run git -C ${repo} config gc.pruneExpire never"
+    fi
+    # Git warns and still exits 0 when it cannot read part of the object store.
+    if ! count="$(git -C "$repo" count-objects 2>&1)" || [[ ! "$count" =~ ^[0-9]+\ objects ]]; then
         fail "records loose objects could not be counted: ${count}"
         return 0
     fi

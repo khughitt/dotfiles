@@ -142,8 +142,9 @@ retention. Health does not claim that indexes converged.
 
 The task-records publish, backup and pack timers are linked the same way and are
 enabled by hand on the host their units name. On that host, health fails when
-`records-pack.timer` is not enabled and active, its last run failed, or the records
-repository holds more than 6,700 loose objects. The Tasks guide describes
+`records-pack.timer` is not enabled and active, its last run failed, the records
+repository holds more than 6,700 loose objects, or its `gc.pruneExpire` is not
+`never`. Set that before enabling the timer, as the Tasks guide describes under
 [packing the records repository](https://github.com/khughitt/tasks/blob/main/docs/records-sync.md#pack-the-records-repository).
 
 The base link manifest installs the registered ops checkout's `ops-policy` and
