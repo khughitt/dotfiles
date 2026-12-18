@@ -85,3 +85,85 @@ terminal.background.opacity.inactive: 0
 terminal.apps:
   - kitty
   - com.mitchellh.ghostty
+_wallpapers:
+  2888c9f7:
+    _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20220312_233353230.jpg
+    compositor.gaps: 39
+    glass.paneShiftY: -6
+    glass.keyLight.color: familiar
+    glass.keyLight.azimuth: 230
+    glass.inactive.ior: 1.04
+    glass.inactive.chromaticAberration: 0.4
+    glass.inactive.reflection: 0.02
+    glass.inactive.edgeHighlight: 0.08
+    glass.ring.edgeTint: false
+    glass.attention.intensity: 0.1
+    glass.attention.softness: 6
+    glass.attention.travel: 0.45
+    glass.attention.rate: 0.4
+    glass.paneLip: 17
+    glass.paneShiftX: -7
+    glass.inactive.bevelProfile: 1
+    glass.bevelProfile: 1
+  52a67800:
+    _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20221116_185651533.jpg
+    compositor.gaps: 30
+    glass.paneLip: 7
+    glass.bevelProfile: 1
+    glass.inactive.bevelProfile: 1
+    glass.keyLight.azimuth: 170
+    glass.accentTint: 0.47
+    glass.inactive.accentTint: 0.1
+    glass.attenuationDistance: 20
+    glass.inactive.attenuationDistance: 44
+    glass.inactive.ior: 1.04
+    glass.inactive.thickness: 51.2
+    glass.inactive.chromaticAberration: 0.4
+    glass.inactive.distortionScale: 0.21
+    glass.inactive.reflection: 0.02
+    glass.inactive.edgeHighlight: 0.08
+    glass.bypass.distortion: false
+    glass.ring.gap: 4
+    glass.ring.width: 0.5
+    glass.lightIor: 2
+    glass.ring.glow: 0.3
+    glass.ring.rest: 0.3
+    glass.attention.intensity: 0.15
+    glass.attention.softness: 4
+    glass.attention.width: 0.5
+    glass.attention.travel: 0.45
+    glass.attention.rate: 0.4
+    glass.ring.edgeTint: false
+  dcc23947:
+    _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20240513_155720885.jpg
+    compositor.gaps: 26
+    glass.paneLip: 8
+    glass.bevelProfile: 1
+    glass.inactive.bevelProfile: 1
+    glass.keyLight.enabled: false
+    glass.keyLight.color: familiar
+    glass.keyLight.intensity: 0.3
+    glass.keyLight.azimuth: 125
+    glass.accentTint: 0.47
+    glass.inactive.accentTint: 0.1
+    glass.attenuationDistance: 20
+    glass.inactive.attenuationDistance: 34
+    glass.inactive.ior: 1.04
+    glass.inactive.thickness: 52.8
+    glass.inactive.chromaticAberration: 0.4
+    glass.inactive.distortionScale: 0.21
+    glass.anisotropicBlur: 0.01
+    glass.inactive.reflection: 0.02
+    glass.inactive.edgeHighlight: 0.08
+    glass.bypass.distortion: false
+    glass.ring.width: 0.7
+    glass.lightIor: 2
+    glass.ring.accent: 0.4
+    glass.ring.glow: 0.3
+    glass.ring.edgeTint: false
+    glass.attention.intensity: 0.15
+    glass.attention.softness: 4
+    glass.attention.width: 0.5
+    glass.attention.travel: 0.45
+    glass.attention.rate: 0.4
+    glass.jellyFlex: 0.016
