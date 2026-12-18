@@ -1,0 +1,22 @@
+[Unit]
+Description=Pack loose objects in the task records repository
+ConditionHost=titan
+StartLimitIntervalSec=30min
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/ssd/records
+# Packs only: no unreachable object is dropped. `git maintenance` is not a substitute.
+# Its geometric-repack task expires old unreachable objects when every pack rolls up,
+# and a stale maintenance.lock makes it exit 0 without packing.
+ExecStart=/usr/bin/git repack -d -l -q --geometric=2 --write-midx
+# A raw `git commit` can start Git's own maintenance, which holds the pack index lock
+# for a few seconds. Retry that; a lock that stays leaves the unit failed.
+Restart=on-failure
+RestartSec=1min
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=10min
+TimeoutStopSec=15s
+KillMode=control-group

@@ -140,6 +140,12 @@ setup. Convergence requires its separately approved rollout after retention;
 health reports prepared state and rejects enabled convergence without working
 retention. Health does not claim that indexes converged.
 
+The task-records publish, backup and pack timers are linked the same way and are
+enabled by hand on the host their units name. On that host, health fails when
+`records-pack.timer` is not enabled and active, its last run failed, or the records
+repository holds more than 6,700 loose objects. The Tasks guide describes
+[packing the records repository](https://github.com/khughitt/tasks/blob/main/docs/records-sync.md#pack-the-records-repository).
+
 The base link manifest installs the registered ops checkout's `ops-policy` and
 `gh` wrapper in `~/.local/bin`. Keep that directory ahead of the real `gh` on
 PATH. The wrapper needs the real CLI's `gh auth token --no-refresh` for agent

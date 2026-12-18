@@ -162,6 +162,34 @@ gated_timer_ready() {
         ! systemctl --user is-failed --quiet "${name}.service"
 }
 
+# The records packing job, on the one host its unit names. The loose count is what
+# shows an overdue job, whichever way its timer stopped; Git's own packing threshold
+# is 6700, about three hours of the busiest writing.
+check_records_pack() {
+    local unit="${DOTS_HOME}/systemd/user/records-pack.service" limit=6700 repo count loose
+    [[ "$(hostname)" == "$(sed -n 's/^ConditionHost=//p' "$unit")" ]] || return 0
+    if systemctl --user is-enabled records-pack.timer >/dev/null 2>&1 &&
+        systemctl --user is-active --quiet records-pack.timer; then
+        pass "systemd user timer is enabled and active: records-pack.timer"
+    else
+        fail "records-pack.timer is not enabled and active; see systemctl --user status records-pack.timer"
+    fi
+    if systemctl --user is-failed --quiet records-pack.service; then
+        fail "records-pack.service failed; see journalctl --user -u records-pack.service"
+    fi
+    repo="$(sed -n 's/^WorkingDirectory=//p' "$unit")"
+    if ! count="$(git -C "$repo" count-objects 2>&1)"; then
+        fail "records loose objects could not be counted: ${count}"
+        return 0
+    fi
+    loose="${count%% *}"
+    if ((loose > limit)); then
+        fail "records packing is overdue: ${loose} loose objects, limit ${limit}; see journalctl --user -u records-pack.service"
+    else
+        pass "records loose objects: ${loose}, limit ${limit}"
+    fi
+}
+
 check_link_target() {
     local dest="$1"
     local expected="$2"
@@ -579,6 +607,7 @@ if [[ "$(uname)" != "Darwin" ]]; then
                 fail "git-index-health.timer is enabled without ready retention; see systemctl --user status git-index-retention.timer"
             fi
             unset retention_link_failures convergence_link_failures
+            check_records_pack
         else
             warn "systemctl is not available"
         fi
