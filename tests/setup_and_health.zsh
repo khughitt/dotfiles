@@ -1708,6 +1708,68 @@ prepare_retention_health_fixture() {
   fi
 }
 
+# The packing job runs on the one host its unit names. The fake git answers the loose
+# count, so no case reads the live records repository.
+test_dotfiles_health_judges_records_packing_on_its_host() {
+  local tmp state loose expire expected output
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  prepare_retention_health_fixture "$tmp" disabled
+  cat > "${tmp}/bin/git" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "-C /mnt/ssd/records count-objects") ;;
+  "-C /mnt/ssd/records config --get gc.pruneExpire")
+    expire=\$(< "${tmp}/expire"); [[ -n "\$expire" ]] || exit 1; printf '%s\n' "\$expire"; exit 0 ;;
+  *) exec /usr/bin/git "\$@" ;;
+esac
+loose=\$(< "${tmp}/loose")
+case "\$loose" in
+  unreadable) echo "fatal: cannot change to records" >&2; exit 128 ;;
+  partial) echo "error: unable to open object directory" >&2; echo "3 objects, 1 kilobytes"; exit 0 ;;
+esac
+printf '%s objects, 1 kilobytes\n' "\$loose"
+EOF
+  mv "${tmp}/bin/systemctl" "${tmp}/bin/systemctl-other"
+  cat > "${tmp}/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+state=\$(< "${tmp}/state")
+case "\$*" in
+  "--user is-enabled records-pack.timer") [[ "\$state" != disabled ]] ;;
+  "--user is-active --quiet records-pack.timer") [[ "\$state" != inactive ]] ;;
+  "--user is-failed --quiet records-pack.service") [[ "\$state" == failed ]] ;;
+  *) exec "${tmp}/bin/systemctl-other" "\$@" ;;
+esac
+EOF
+  chmod +x "${tmp}/bin/git" "${tmp}/bin/systemctl"
+
+  while IFS='|' read -r state loose expire expected; do
+    print -r -- "$state" > "${tmp}/state"
+    print -r -- "$loose" > "${tmp}/loose"
+    print -r -- "$expire" > "${tmp}/expire"
+    output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" 2>&1 </dev/null) || true
+    [[ "$output" == *"$expected"* ]] || \
+      fail "records packing ${state} with ${loose} loose objects: expected '${expected}' in: ${output}"
+    [[ "$output" == *"Health check failed"* || "$output" == *"Health check passed"* ]] || \
+      fail "records packing ${state} with ${loose} loose objects stopped health early: ${output}"
+  done <<'EOF'
+ready|6700|never|[OK] records loose objects: 6700, limit 6700
+ready|6701|never|[FAIL] records packing is overdue: 6701 loose objects, limit 6700
+ready|unreadable|never|[FAIL] records loose objects could not be counted: fatal: cannot change to records
+ready|partial|never|[FAIL] records loose objects could not be counted: error: unable to open object directory
+ready|10|never|[OK] records repository keeps unreachable objects
+ready|10||[FAIL] records repository lets Git expire packed unreachable objects
+ready|10|2.weeks.ago|[FAIL] records repository lets Git expire packed unreachable objects
+disabled|10|never|[FAIL] records-pack.timer is not enabled and active
+inactive|10|never|[FAIL] records-pack.timer is not enabled and active
+failed|10|never|[FAIL] records-pack.service failed
+EOF
+
+  output=$(run_health "$tmp" 2>&1) || fail "health failed on a host without the packing job: ${output}"
+  [[ "$output" != *"records loose objects"* && "$output" != *"records-pack.timer is not"* ]] || \
+    fail "health judged records packing on another host: ${output}"
+}
+
 test_setup_links_retention_units_without_enabling_them() {
   local tmp unit output
   tmp=$(make_tmpdir)
