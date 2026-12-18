@@ -89,3 +89,9 @@ _wallpapers:
     glass.jellyFlex: 0.0046
     glass.inactive.bevelProfile: 6.3
     glass.bevelProfile: 2.8
+  dcc23947:
+    _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20240513_155720885.jpg
+    glass.bypass.refraction: true
+    glass.bypass.distortion: true
+    glass.paneShiftX: 10
+    compositor.gaps: 25

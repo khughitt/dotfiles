@@ -1,1 +1,4 @@
 theme: cats
+popup:
+  enabled: true
+  kinds: [error, needs-approval]

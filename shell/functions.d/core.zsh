@@ -106,11 +106,11 @@ function yank {
 }
 
 # translate (中文 -> 英語)
-function tt {
-  sdcv -c "$1"
-  echo "------------------------\n"
-  trans zh-TW:en "$1"
-}
+# function trans {
+#   sdcv -c "$1"
+#   echo "------------------------\n"
+#   trans zh-TW:en "$1"
+# }
 
 # preview generated colormage palettes
 function color_preview {

@@ -82,9 +82,9 @@ alias snek="snakemake"
 
 # tasks
 # tasks colors dates and priorities from the terminal's theme, which it queries only when
-# stdout is a terminal; piped, ask on its behalf first. Into a pager, use tas instead: the
-# pager starts alongside ta and would race the query.
-ta() {
+# stdout is a terminal; piped, ask on its behalf first. Into a pager, use `s` instead: the
+# pager starts alongside `t` and would race the query.
+t() {
   if [[ ! -t 1 && -z $TASKS_PALETTE ]]; then
     local palette
     palette=$(_tasks_palette) && local -x TASKS_PALETTE=$palette
@@ -92,7 +92,7 @@ ta() {
   TASKS_FORMAT=pretty tasks --color=always "$@"
 }
 
-alias ts='TASKS_FORMAT=pretty ta search'
+alias ts='TASKS_FORMAT=pretty t search'
 
 # list + json
 taj() {
@@ -104,8 +104,8 @@ taj() {
 }
 
 # tasks lists only open tasks unless asked; -c/--closed adds the closed statuses (done,
-# dropped, moved) so a search over the output (tal -c | grep ...) can find finished work.
-tal() {
+# dropped, moved) so a search over the output (tl -c | grep ...) can find finished work.
+tl() {
   local -a args
   local closed=0 arg
   for arg in "$@"; do
@@ -117,25 +117,38 @@ tal() {
   done
   if (( closed )); then
     if (( ${args[(I)--status|--status=*]} )); then
-      print -u2 'tal: --closed cannot be combined with --status'
+      print -u2 'tl: --closed cannot be combined with --status'
       return 2
     fi
     args+=(--status idea --status todo --status doing --status blocked --status shelved
       --status done --status dropped --status moved)
   fi
-  ta list "${args[@]}"
+  t list "${args[@]}"
 }
-alias t=tas
-alias tan='ta next'
-alias tat='ta tree'
-alias tad='ta tree --deps'
-alias tap='ta projects'
-alias tals='ta list --sort updated'
-alias taps='ta projects --sort activity'
-alias talu='ta list | grep "\*" | grep -v shelved'
-alias Talu='Tal | grep "\*" | sort | grep -v shelved'
 
-alias recent_tasks="tal --status done --sort created | head -n10"
+
+alias tt='t tree'
+alias tp='t projects'
+alias tls='t list --sort updated'
+alias tps='t projects --sort activity'
+alias tlu='t list | grep "\*" | grep -v shelved'
+alias deps='t tree --deps'
+
+# all project variants
+alias Tl='t list --all-projects'
+alias Tlu='Tl | grep "\*" | sort | grep -v shelved'
+alias Tls='t list --sort updated'
+alias Ts='TASKS_FORMAT=pretty t search --all-projects'
+
+# finding little tasks
+alias lil='Tl  --process direct --size xs'
+alias smol='Tl  --process direct --size s'
+
+# parked tasks
+alias parked='tl --parked --waiting-on user --all-projects'
+
+# recent activity
+alias recent_tasks="tl --status done --sort created | head -n10"
 
 # The terminal's colors as a TASKS_PALETTE value. tasks queries the terminal itself only
 # when stdout is a terminal, so a pipeline into a pager has to ask first, before the
@@ -167,23 +180,16 @@ _tasks_palette_parse() {
 }
 
 # show task in a pager; COLUMNS makes tasks wrap prose itself, which it skips when piped
-tas() {
+s() {
   local palette
   # No reply leaves TASKS_PALETTE as inherited: unset, tasks warns rather than going plain.
   if palette=$(_tasks_palette); then
     local -x TASKS_PALETTE=$palette
   fi
-  COLUMNS=$COLUMNS ta show --all-projects "$@" | moor --terminal-fg --no-linenumbers
+  COLUMNS=$COLUMNS t show --all-projects "$@" | moor --terminal-fg --no-linenumbers
 }
 
-alias Tal='ta list --all-projects'
-alias Tals='ta list --sort updated'
-alias Ts='TASKS_FORMAT=pretty ta search --all-projects'
-alias lil='Tal  --process direct --size xs'
-alias smol='Tal  --process direct --size s'
-alias chore='git add tasks && git commit "chore: task updates"'
-alias parked='tal --parked --waiting-on user --all-projects'
-
+# tasks tui
 alias tuia='tui --all'
 
 # tmux
