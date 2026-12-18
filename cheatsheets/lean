@@ -79,6 +79,9 @@ def colors : List String :=
 
 def red := colors[0]
 
+-- list cons
+1 :: [2, 3]   -- [1, 2, 3]
+
 -- pattern-matching
 def isZero (n:Nat) : Bool :=
   match n with
@@ -100,6 +103,9 @@ def length : List α → Nat
   | [] => 0
   | y :: ys => Nat.succ (length ys)
 
+-- negation
+Not(..)
+
 -- effects ("do" notation)
 def main : IO Unit := do
   let stdin ← IO.getStdin
@@ -112,10 +118,14 @@ let input <- stdin.getLine
 let stdout ← IO.getStdout
 stdout.putStrLn "foo"
 
+-- propositions as types
+theorem proof1 : 2 = 2 := by rfl  -- "theorem" used instead of "def" for proposition proofs
+
 -- tactics
-decide  --  decision procedures; program that can check if statement is true/false
-simp    -- "simplify"
-grind 
+decide  -- decision procedures; program that can check if statement is true/false
+rfl     -- reflexive a=a
+simp    -- rewrites goal to as simple a form as possible
+grind   -- automatic proover (smt solvers)
 
 
 --------------------------------------------------------------------------------

@@ -1,18 +1,21 @@
 # 
 # keyboard shortcuts
 #
-ctrl-u    # delete entire line
-ctrl-h    # backspace
-ctrl-q    # "parks" a command you are typing (saves it and starts a new cmd)
-ctrl-w    # delete previous word
-ctrl-k    # delete after cursor
+ctrl-q          # "parks" a command you are typing (saves it and starts a new cmd)
+ctrl-x-e        # edit cmd in $EDITOR
+alt-backspace   # same..
+
+# cut ("kill")
+ctrl-u    # line
+ctrl-h    # previous char
+ctrl-w    # previous word
+ctrl-k    # to end of line
 alt-w     # delete before cursor
 alt-k     # delete next word
 alt-t     # transpose words
 
-ctrl-x-e  # edit cmd in $EDITOR
-
-alt-backspace   # same..
+# paste ("yank")
+ctrl-y
 
 # directory-specific history
 jog
