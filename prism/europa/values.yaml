@@ -22,3 +22,4 @@ glass.inactive.attenuationDistance: 73
 glass.inactive.noise: 0.06
 glass.inactive.saturation: 0.5
 glass.inactive.anisotropicBlur: 0.09
+shell.remap: false
