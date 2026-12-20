@@ -64,6 +64,12 @@ s!"Hi {user}
 -- conditionals
 if .. then .. else
 
+-- connectives
+A ∧ B  -- A and B
+A ∨ B  -- A or B
+A → B  -- implication
+¬A     -- negation
+
 -- product types
 Prod α β
 α × β
@@ -118,8 +124,12 @@ let input <- stdin.getLine
 let stdout ← IO.getStdout
 stdout.putStrLn "foo"
 
+-- placeholder for a proof
+by sorry
+
 -- propositions as types
-theorem proof1 : 2 = 2 := by rfl  -- "theorem" used instead of "def" for proposition proofs
+theorem proof1 : 2 = 2 := by -- "theorem" used instead of "def" for proposition proofs
+  rfl 
 
 -- tactics
 decide  -- decision procedures; program that can check if statement is true/false

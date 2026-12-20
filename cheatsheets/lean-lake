@@ -1,2 +1,4 @@
 lake new <proj>
+lake +leanprover-community/mathlib4:lean-toolchain new <proj>
+lake exe cache get
 lake build
