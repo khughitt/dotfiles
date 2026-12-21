@@ -238,21 +238,21 @@ validate kernel, boot, device or other classes.
 ### Initramfs modules and hooks
 
 - **Scope:** boot
-- **Observed:** 2026-09-12
+- **Observed:** 2026-12-21 (first traced 2026-09-12)
 - **Installed path:** `/etc/mkinitcpio.conf`
-- **Effective value:** `MODULES=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)`; `HOOKS=(base systemd autodetect microcode modconf kms keyboard keymap sd-vconsole block filesystems fsck)`
-- **Inspect:** `grep -E '^(MODULES|HOOKS)=' /etc/mkinitcpio.conf`; `lsinitcpio -a /boot/initramfs-linux.img | grep -A6 '^Modules'` shows what the built image carries
+- **Effective value:** `MODULES=(nvidia nvidia_modeset nvidia_uvm nvidia_drm)`; `HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)`
+- **Inspect:** `grep -E '^(MODULES|HOOKS)=' /etc/mkinitcpio.conf`; `lsinitcpio -a /boot/initramfs-linux.img | grep -A6 '^Modules'` shows what the built image carries (the image is root-only); `journalctl -b -u systemd-vconsole-setup` shows the early-boot and real-root console setup
 - **Mechanism:** boot-generated — `mkinitcpio -P` (run by the `mkinitcpio` pacman hooks on every kernel or driver install) builds `/boot/initramfs-linux.img` from the file and `/etc/mkinitcpio.d/linux.preset`
 - **Winning source:** `/etc/mkinitcpio.conf`; the preset is the stock one written by the package's install script
-- **Purpose:** early KMS for the NVIDIA open driver (the four modules loaded from the initramfs before the display manager); the `keymap` hook is a leftover from before `sd-vconsole` covered it
-- **Confidence:** traced for the delta; the purpose of `keymap` alongside `sd-vconsole` is inferred, not recorded anywhere
-- **Package owner:** `mkinitcpio 42-1` (reported `[modified]`)
+- **Purpose:** early KMS for the NVIDIA open driver (the four modules loaded from the initramfs before the display manager); `sd-vconsole` sets the console keymap and font under the `systemd` hook
+- **Confidence:** traced for the delta; post-reboot readback 2026-12-21 (read-only, boot of 05:05 EST after the 04:55 image rebuild): `HOOKS` and `MODULES` as above. The real-root `systemd-vconsole-setup` loaded `KEYMAP=us-tmux` with no loadkeys error. The initramfs run failed with `cannot open include file /usr/share/kbd/keymaps/i386/qwerty/us.map`, and every `mkinitcpio` build has printed the matching `ERROR: file not found` since at least 2026-12-05. That comes from the absolute include in `kbd/us-tmux.map`, not from dropping `keymap`: `sd-vconsole` copies the literal path, and the host ships `us.map.gz` (fix tracked separately). The user accepted the journal as the post-reboot check; the console was not exercised on a VT
+- **Package owner:** `mkinitcpio 42.2-1` (reported `[modified]`)
 - **Tracked source:** none — not adopted; this entry records the delta
 - **Installed matches source:** n/a
 - **Persistence:** boot-generated — a change takes effect at the next image build and reboot
-- **Previous value:** `MODULES=()` and `HOOKS=(… keyboard sd-vconsole block …)` without `keymap` — `diff /etc/mkinitcpio.conf /etc/mkinitcpio.conf.pacnew` 2026-09-12; the `.pacnew` is the current package version, so this is the vendor value, not a capture of the historical one
-- **Vendor default:** `MODULES=()`; `HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)` — `/etc/mkinitcpio.conf.pacnew` from `mkinitcpio 42-1`, whose archive is also in the package cache
-- **Restore:** (1) `sudoedit /etc/mkinitcpio.conf`, set `MODULES=()` and drop `keymap`; (2) `sudo mkinitcpio -P`; (3) reboot, explicitly arranged; (4) readback `lsinitcpio -a /boot/initramfs-linux.img` without the nvidia modules. Removing early KMS changes when the display driver binds; do it only with a fallback image at hand (`initramfs-linux-fallback.img` is rebuilt by the same command)
+- **Previous value:** `HOOKS` carried `keymap` between `keyboard` and `sd-vconsole` (observed 2026-09-12 and 2026-10-02), a leftover from before `sd-vconsole` covered it. The user approved dropping it and deleting `/etc/mkinitcpio.conf.pacnew` (which made the same change upstream) on 2026-10-02; the file's mtime is 2026-10-02 11:53 EDT and the `.pacnew` is gone, but no record says who ran the edit. No capture of the historical `MODULES` exists: `MODULES=()` is the vendor value read from that `.pacnew` on 2026-09-12
+- **Vendor default:** `MODULES=()`; `HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck)` — the `mkinitcpio 42-1` `.pacnew` read on 2026-09-12; `HOOKS` now matches it
+- **Restore:** (1) `sudoedit /etc/mkinitcpio.conf`, set `MODULES=()`; (2) `sudo mkinitcpio -P`; (3) reboot, explicitly arranged; (4) readback `lsinitcpio -a /boot/initramfs-linux.img` without the nvidia modules. Removing early KMS changes when the display driver binds; do it only with a fallback image at hand (`initramfs-linux-fallback.img` is rebuilt by the same command). To put `keymap` back, insert it after `keyboard` in step 1
 - **Validation:** not validated — procedure written, not run
 
 ### Mount options
