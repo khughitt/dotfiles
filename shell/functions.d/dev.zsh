@@ -49,6 +49,27 @@ function _fdab_review {
 function fdabc  { _fdab_review codex "$@"; }
 function fdabcc { _fdab_review claude "$@"; }
 
+# task attachment -> fzf -> glow
+function tdoc {
+  local id="$1" task_json target file
+  if [[ -z "$id" ]]; then
+    print -u2 'usage: tdoc <task-id>'
+    return 2
+  fi
+
+  task_json=$(tasks show "$id" --json) || return
+  if [[ $(jq '.files // [] | length' <<<"$task_json") -eq 0 ]]; then
+    print -u2 "tdoc: $id has no attachments"
+    return 1
+  fi
+
+  target=$(jq -r '.files[].name' <<<"$task_json" | fzf -1 --exact) || return
+  file=$(jq -r --arg name "$target" '.files[] | select(.name == $name) | .path' <<<"$task_json")
+
+  echo "opening $file.."
+  glow "$file"
+}
+
 # fzf confs
 function C {
   local target
