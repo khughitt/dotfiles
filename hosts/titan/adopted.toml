@@ -21,6 +21,10 @@ source = "etc/systemd/coredump.conf.d/50-titan.conf"
 installed = "/etc/systemd/coredump.conf.d/50-titan.conf"
 
 [[file]]
+source = "etc/systemd/system/systemd-coredump@.service.d/50-titan.conf"
+installed = "/etc/systemd/system/systemd-coredump@.service.d/50-titan.conf"
+
+[[file]]
 source = "etc/tmpfiles.d/ssd3-tmp.conf"
 installed = "/etc/tmpfiles.d/ssd3-tmp.conf"
 

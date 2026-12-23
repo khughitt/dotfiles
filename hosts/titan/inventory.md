@@ -37,6 +37,7 @@ validate kernel, boot, device or other classes.
 | /etc/systemd/system/multi-user.target.wants/gpu-fan-curve.service | GPU fan curve service |
 | /etc/systemd/system/timers.target.wants/fstrim.timer | Periodic TRIM |
 | /etc/systemd/system/timers.target.wants/paccache.timer | Package cache cleanup timer |
+| /etc/systemd/system/systemd-coredump@.service.d/50-titan.conf | Core dump storage |
 | /etc/systemd/zram-generator.conf | Compressed swap (zram0) |
 | /etc/tmpfiles.d/ssd3-tmp.conf | TMPDIR ageing |
 | /etc/udev/rules.d/90-audio-usb-nosuspend.rules | USB audio autosuspend (PreSonus 194f:0109) |
@@ -280,20 +281,20 @@ validate kernel, boot, device or other classes.
 
 - **Scope:** system
 - **Observed:** 2026-12-22
-- **Installed path:** `/etc/systemd/coredump.conf.d/50-titan.conf`, and one bind line in `/etc/fstab`
-- **Effective value:** `/mnt/ssd2/coredump` bind-mounted on `/var/lib/systemd/coredump`; `ProcessSizeMax=16G`, `ExternalSizeMax=16G`, `MaxUse=32G`, `KeepFree=40G`; dumps expire after two weeks
-- **Inspect:** `findmnt /var/lib/systemd/coredump; systemd-analyze cat-config systemd/coredump.conf | grep '^[A-Z]'; du -sh /var/lib/systemd/coredump`
-- **Mechanism:** the kernel pipes each crash to `systemd-coredump` (`kernel.core_pattern`), which reads the drop-in per dump, stores the compressed dump and removes old ones beyond `MaxUse=` or `KeepFree=`; `systemd-tmpfiles-clean.timer` applies the expiry daily; `systemd-fstab-generator` creates the bind mount
+- **Installed path:** `/etc/systemd/coredump.conf.d/50-titan.conf`, `/etc/systemd/system/systemd-coredump@.service.d/50-titan.conf`, and one bind line in `/etc/fstab`
+- **Effective value:** `/mnt/ssd2/coredump` bind-mounted on `/var/lib/systemd/coredump`; `ProcessSizeMax=16G`, `ExternalSizeMax=16G`, `MaxUse=32G`, `KeepFree=40G`; dumps expire after two weeks; the dump service has no `RequiresMountsFor=` on the store
+- **Inspect:** `findmnt /var/lib/systemd/coredump; systemd-analyze cat-config systemd/coredump.conf | grep '^[A-Z]'; systemctl show systemd-coredump@x.service -p RequiresMountsFor; du -sh /var/lib/systemd/coredump`
+- **Mechanism:** the kernel pipes each crash to `systemd-coredump` (`kernel.core_pattern`), which reads the drop-in per dump, stores the compressed dump and removes old ones beyond `MaxUse=` or `KeepFree=`; `systemd-tmpfiles-clean.timer` applies the expiry daily; `systemd-fstab-generator` creates the bind mount; the service drop-in replaces the packaged `StateDirectory=` with `ReadWritePaths=`, because `StateDirectory=` would make the mount a requirement of every dump service
 - **Winning source:** `/etc/systemd/coredump.conf.d/50-titan.conf` over the all-commented `/etc/systemd/coredump.conf`; `core_pattern` from `/usr/lib/sysctl.d/50-coredump.conf`; the expiry from `/usr/lib/tmpfiles.d/systemd.conf`
-- **Purpose:** keep dumps off the root disk and allow more than the stock 4 GiB, with limits stated; when `/mnt/ssd2` is not mounted, dumps go to the root disk and `KeepFree=` protects it. A process whose own core limit is 0 leaves only a journal entry
+- **Purpose:** keep dumps off the root disk and allow more than the stock 4 GiB, with limits stated; when `/mnt/ssd2` is not mounted, the service drop-in lets dumps go to the root disk, where `KeepFree=` protects it; without that drop-in a crash would leave neither a dump nor a journal entry. A process whose own core limit is 0 leaves only a journal entry
 - **Confidence:** traced
 - **Package owner:** none
-- **Tracked source:** `hosts/titan/etc/systemd/coredump.conf.d/50-titan.conf`; the fstab line is not adopted (see Mount options)
+- **Tracked source:** `hosts/titan/etc/systemd/system/systemd-coredump@.service.d/50-titan.conf` and `hosts/titan/etc/systemd/coredump.conf.d/50-titan.conf`; the fstab line is not adopted (see Mount options)
 - **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
-- **Persistence:** service-managed — the drop-in is read for every dump, nothing to reload; the mount returns at boot
-- **Previous value:** no drop-in and no bind mount: dumps on the root disk under the vendor defaults, 3.4 GiB stored on 2026-12-22
+- **Persistence:** service-managed — `coredump.conf.d` is read for every dump; the unit drop-in and the fstab line take effect at `daemon-reload`; the mount returns at boot
+- **Previous value:** no drop-ins and no bind mount: dumps on the root disk under the vendor defaults, 3.4 GiB stored on 2026-12-22
 - **Vendor default:** `ProcessSizeMax=32G`, `ExternalSizeMax=32G`, `MaxUse=` 10 % and `KeepFree=` 15 % of the disk, each capped at 4 GiB (`coredump.conf(5)`, systemd 262.3-1)
-- **Restore:** (1) `sudo umount /var/lib/systemd/coredump`; (2) `sudoedit /etc/fstab`, delete the `/mnt/ssd2/coredump` line, then `sudo systemctl daemon-reload`; (3) `sudo rm /etc/systemd/coredump.conf.d/50-titan.conf`; (4) readback: `findmnt /var/lib/systemd/coredump` prints nothing. Dumps stay in `/mnt/ssd2/coredump`, where nothing expires them; delete them or move them back. No reboot needed
+- **Restore:** (1) `sudo umount /var/lib/systemd/coredump`; (2) `sudoedit /etc/fstab`, delete the `/mnt/ssd2/coredump` line; (3) `sudo rm /etc/systemd/coredump.conf.d/50-titan.conf /etc/systemd/system/systemd-coredump@.service.d/50-titan.conf`, then `sudo systemctl daemon-reload`; (4) readback: `findmnt /var/lib/systemd/coredump` prints nothing. Dumps stay in `/mnt/ssd2/coredump`, where nothing expires them; delete them or move them back. No reboot needed
 - **Validation:** not validated — procedure written, not run
 
 ### Docker data root and runtime
