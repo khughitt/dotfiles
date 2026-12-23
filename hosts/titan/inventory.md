@@ -24,13 +24,14 @@ validate kernel, boot, device or other classes.
 | /etc/default/grub | Kernel command line additions |
 | /etc/docker/daemon.json | Docker data root and runtime |
 | /etc/environment | BLAS thread limits |
-| /etc/fstab | Mount options |
+| /etc/fstab | Mount options → Core dump storage |
 | /etc/kernel-gate.conf | kernel-gate hook and configuration |
 | /etc/mkinitcpio.conf | Initramfs modules and hooks |
 | /etc/nvidia/nvidia-application-profiles-rc.d/50-limit-free-buffer-pool-in-wayland-compositors.json | NVIDIA application profile |
 | /etc/pacman.d/hooks/65-kernel-headers-sync.hook | kernel-gate hook and configuration |
 | /etc/sysctl.d/90-generic-tuning.conf | Swappiness → NMI watchdog → Kernel pointer restriction |
 | /etc/sysctl.d/95-titan-tuning.conf | Dirty writeback thresholds |
+| /etc/systemd/coredump.conf.d/50-titan.conf | Core dump storage |
 | /etc/systemd/system/gpu-fan-curve.service | GPU fan curve service |
 | /etc/systemd/system/multi-user.target.wants/docker.service | Docker data root and runtime |
 | /etc/systemd/system/multi-user.target.wants/gpu-fan-curve.service | GPU fan curve service |
@@ -273,6 +274,26 @@ validate kernel, boot, device or other classes.
 - **Previous value:** unknown — the file has been hand-maintained since installation (three dated `.bak` copies exist beside it, from 2026-08-06, and are backups of earlier hand edits, not an original)
 - **Vendor default:** an empty options column means `defaults` = `rw,suid,dev,exec,auto,nouser,async,relatime` (`mount(8)`); the `filesystem` package ships `/etc/fstab` with no entries
 - **Restore:** per mount: (1) `sudoedit /etc/fstab`, replace `noatime` with `relatime` (or drop the option); (2) `sudo systemctl daemon-reload`; (3) `sudo mount -o remount TARGET` — `noatime`/`relatime` accept remount, `data=` does not (needs an unmount or reboot); (4) readback `findmnt -rn -o OPTIONS TARGET`. `nofail` and `x-systemd.device-timeout` only matter at the next boot
+- **Validation:** not validated — procedure written, not run
+
+### Core dump storage
+
+- **Scope:** system
+- **Observed:** 2026-12-22
+- **Installed path:** `/etc/systemd/coredump.conf.d/50-titan.conf`, and one bind line in `/etc/fstab`
+- **Effective value:** `/mnt/ssd2/coredump` bind-mounted on `/var/lib/systemd/coredump`; `ProcessSizeMax=16G`, `ExternalSizeMax=16G`, `MaxUse=32G`, `KeepFree=40G`; dumps expire after two weeks
+- **Inspect:** `findmnt /var/lib/systemd/coredump; systemd-analyze cat-config systemd/coredump.conf | grep '^[A-Z]'; du -sh /var/lib/systemd/coredump`
+- **Mechanism:** the kernel pipes each crash to `systemd-coredump` (`kernel.core_pattern`), which reads the drop-in per dump, stores the compressed dump and removes old ones beyond `MaxUse=` or `KeepFree=`; `systemd-tmpfiles-clean.timer` applies the expiry daily; `systemd-fstab-generator` creates the bind mount
+- **Winning source:** `/etc/systemd/coredump.conf.d/50-titan.conf` over the all-commented `/etc/systemd/coredump.conf`; `core_pattern` from `/usr/lib/sysctl.d/50-coredump.conf`; the expiry from `/usr/lib/tmpfiles.d/systemd.conf`
+- **Purpose:** keep dumps off the root disk and allow more than the stock 4 GiB, with limits stated; when `/mnt/ssd2` is not mounted, dumps go to the root disk and `KeepFree=` protects it. A process whose own core limit is 0 leaves only a journal entry
+- **Confidence:** traced
+- **Package owner:** none
+- **Tracked source:** `hosts/titan/etc/systemd/coredump.conf.d/50-titan.conf`; the fstab line is not adopted (see Mount options)
+- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Persistence:** service-managed — the drop-in is read for every dump, nothing to reload; the mount returns at boot
+- **Previous value:** no drop-in and no bind mount: dumps on the root disk under the vendor defaults, 3.4 GiB stored on 2026-12-22
+- **Vendor default:** `ProcessSizeMax=32G`, `ExternalSizeMax=32G`, `MaxUse=` 10 % and `KeepFree=` 15 % of the disk, each capped at 4 GiB (`coredump.conf(5)`, systemd 262.3-1)
+- **Restore:** (1) `sudo umount /var/lib/systemd/coredump`; (2) `sudoedit /etc/fstab`, delete the `/mnt/ssd2/coredump` line, then `sudo systemctl daemon-reload`; (3) `sudo rm /etc/systemd/coredump.conf.d/50-titan.conf`; (4) readback: `findmnt /var/lib/systemd/coredump` prints nothing. Dumps stay in `/mnt/ssd2/coredump`, where nothing expires them; delete them or move them back. No reboot needed
 - **Validation:** not validated — procedure written, not run
 
 ### Docker data root and runtime
