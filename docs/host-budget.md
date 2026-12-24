@@ -94,10 +94,11 @@ give `agents.slice` 16 CPUs and `jobs.slice` 8. In observation mode the governor
 logs proposed limits, leaves the slice quotas in place and grants no leases.
 New scopes launch without a CPU ceiling while observing.
 
-The activation smoke tool reports separate limits, placement and saturation
+`scripts/agent-session-smoke.py` reports separate limits, placement and saturation
 verdicts. Run it from a shell outside `agents.slice` during the approved host
 check. It samples one scope at a time and requires enough idle CPUs and slice
 capacity to reach that scope's ceiling. An unqualified sample can be retaken
 when the headroom is available. With the governor stopped, the smoke checks
-the fallback quotas and placement and skips saturation. See the activation
-record for the ordered transition and rollback.
+the fallback quotas and placement and skips saturation. See
+[job governor units](host-configuration.md#job-governor-units) for installation,
+cleanup and reset.

@@ -1,8 +1,8 @@
 # Host configuration
 
-Type: guide; document types 1. Each `hosts/<host>/` directory records tuning,
-inspection and restoration for that host, and `bin/` carries the host commands that
-read it. See [host setup](setup.md) for installing the dotfiles and
+Type: guide; document types 1. Host tuning, inspection and restoration live
+under `hosts/<host>/`, each directory holding the parts below that its host declares,
+and `bin/` carries the host commands that read them. See [host setup](setup.md) for installing the dotfiles and
 [host CPU budget](host-budget.md) for the job-governor policy and agent scopes.
 
 - `adopted.toml`: the files and blocks whose source of truth is that host directory.

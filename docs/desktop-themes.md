@@ -35,8 +35,7 @@ The Noctalia wallpaper hook passes `NOCTALIA_WALLPAPER_PATH` to
 empty overlay; tuned ones restore their delta. Panel edits enter scratch and are
 folded into the departing wallpaper's delta. Repeated connector notifications are
 idempotent. Noctalia's timed automation is off; `wali-rotate.timer` runs
-`walictl next`. Wali, Prism and Resource Pressure Alert own their v5 plugin code;
-the older copied v4 plugin material is not the installed v5 implementation.
+`walictl next`. Wali, Prism and Resource Pressure Alert own their v5 plugin code.
 
 ## Palette data model
 

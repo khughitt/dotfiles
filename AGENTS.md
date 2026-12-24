@@ -66,13 +66,11 @@ not a source tree):
 
 ## Rules
 
-- Update subject references when their source behavior changes. Keep public docs
-  current, undated and free of task IDs or private evidence locators. Historical
-  decisions and plans belong in records, not the public reference directory.
+- Keep public docs free of task IDs and private evidence locators.
 - Preserve functional cheatsheets, copied plugin provenance and vendored tooling;
   upstream owners maintain those artifacts.
 - Runtime health, setup installation and live desktop checks are explicit host
-  actions. Never run live setup from a worktree or repoint a host launcher into one.
+  actions. Never run live setup from a worktree.
 - Main configuration is linked into the live home, including git/config. A
   comment-only change there still requires the live-integration authorization.
 - Preserve pending host work under an open task before removing its source prose.
