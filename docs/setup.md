@@ -36,6 +36,24 @@ host state.
 `--headless` omits desktop setup; `--ubuntu` (`-u`) and `--macos` (`-m`) select
 platform variants. This repository's primary target is Arch Linux.
 
+### Per-host files
+
+A new graphical host needs two tracked files, named after its `hostname`, before the
+graphical-config phase. `./setup.sh --check` does not report either as missing.
+
+- `niri/host-<hostname>.kdl`: outputs and other machine-specific niri settings. The
+  phase selects it through `~/.local/state/niri/host.kdl` and fails without it. Start
+  from [host-europa.kdl](../niri/host-europa.kdl).
+- `kitty/<hostname>.conf`: selects the OS overrides and sets the font size. Without
+  it kitty starts with neither. Start from [titan.conf](../kitty/titan.conf).
+
+These are optional:
+
+- `wali/<hostname>/config.toml`: setup skips its link when the file is absent.
+- `hosts/<hostname>/governor.toml` and `budget.toml`: see the hostkit-policy phase below.
+
+Setup creates `prism/<hostname>/` itself.
+
 ## Phases and refresh
 
 `--only` accepts comma-separated phase names:
