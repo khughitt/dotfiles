@@ -28,6 +28,9 @@ export SYSTEMD_EDITOR=nvim
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 
+# conflicts with colorscheme handling
+export GLOW_TEXT_SIZING=off
+
 # hostname (use existing if already set)
 export HOSTNAME="${HOSTNAME:-$(hostname)}"
 
