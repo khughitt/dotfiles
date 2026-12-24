@@ -34,8 +34,9 @@ explicit integration check before live use. A policy skip proves neither suite
 correctness nor host health. `verify` includes actual host inspection.
 
 Portable CI covers five fake-host Python modules, not the full suite, desktop,
-GPU, systemd or installed console behavior. `just ci-hygiene` omits private records
-and live promoted state. `ci_suite_refs` remains empty. Local hook installation,
+GPU, systemd or installed console behavior. `just ci-hygiene` omits the private task
+records; its glass check still inspects a promoted palette where one exists, which a
+fresh runner lacks. `ci_suite_refs` remains empty. Local hook installation,
 workflow publication and host activation require their own authority; merging
 source installs no hooks. Hosted broad work must explicitly set TT_FORCE=1.
 See development for the exact CI contract, excluded work and evidence limits.

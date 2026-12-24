@@ -63,8 +63,10 @@ policy skip establishes neither a passing suite nor a healthy host.
 
 ## Public clone and CI
 
-A standalone clone can use `just ci-hygiene` without private records or live
-promoted state. This is a narrower source check than local hygiene. It does not
+A standalone clone can use `just ci-hygiene`, which is local hygiene without the
+private task-record check. The recipe does not turn off the glass check: that passes
+when no palette has been promoted, as on a fresh CI runner, and inspects the promoted
+one when the host has it. Passing does not
 establish installed links, active services, GPU behavior or host health.
 
 The Ubuntu 26.04 workflow installs ordinary command-line packages and three
@@ -93,9 +95,10 @@ stays empty because portable CI does not cover the full suite. The push hook
 warns when local policy skips a suite with no declared remote coverage. Hosted
 broad requests require `TT_FORCE=1`, including nested requests.
 
-The pre-commit hook classifies every staged path against `docs_paths`; a mixed
-change or classification failure takes the normal route. A docs-only commit uses
-the docs gate. These are recorded through the same test front door.
+The pre-commit hook can send a commit whose staged paths all match `docs_paths` to a
+docs gate. This checkout leaves `docs_paths` empty, because tests read configuration
+and documentation, so every commit takes the normal hook route. Both routes are
+recorded through the same test front door.
 
 The hygiene gate runs the vendored `tools/ops-check` first (guide references,
 conflicted copies, root sources, machine layout, adopted copies); its exceptions
