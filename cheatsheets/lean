@@ -117,6 +117,14 @@ def main : IO Unit := do
   let stdin ← IO.getStdin
   let stdout ← IO.getStdout
 
+-- function composition (\comp)
+(f ∘ g) x
+
+-- pipeline operator
+#eval a
+  |> b
+  |> c
+
 -- i/o
 let stdin ← IO.getStdin
 let input <- stdin.getLine
@@ -136,6 +144,12 @@ decide  -- decision procedures; program that can check if statement is true/fals
 rfl     -- reflexive a=a
 simp    -- rewrites goal to as simple a form as possible
 grind   -- automatic proover (smt solvers)
+rw [..]     -- rewrite "y" -> "x"
+rw [←, ..]  -- rewrite "x" -> "y"
+repeat rw [...]   -- multiple instances
+
+-- suggestions
+by apply?
 
 
 --------------------------------------------------------------------------------
