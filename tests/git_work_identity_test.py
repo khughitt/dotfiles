@@ -58,6 +58,15 @@ def sandbox(tmp_path):
         "ssh://git@github.com/CainexOfficial/x.git",
         "git@github.com:keith-cainex/x.git",
         "https://github.com/keith-cainex/x.git",
+        # GitHub owner names are case-insensitive.
+        "git@github.com:cainexofficial/x.git",
+        "https://github.com/CAINEXOFFICIAL/x.git",
+        "git@github.com:Keith-Cainex/x.git",
+        "ssh://git@github.com/KEITH-CAINEX/x.git",
+        # The work host alias, however the URL spells it and whoever the owner is.
+        "ssh://git@github-work/another-org/tool.git",
+        "github-work:another-org/tool.git",
+        "ssh://github-work/another-org/tool.git",
     ],
 )
 @pytest.mark.parametrize("where", ["cainex/repo", "guild/work/repo", "repo"])
@@ -79,6 +88,22 @@ def test_path_alone_never_selects_work(sandbox, where, remotes):
     # that adds or drops it must not switch identity.
     repo, email, _, personal = sandbox
     assert email(repo(where, *remotes)) == personal
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@github.com:not-cainexofficial/x.git",
+        "https://github.com/keith-cainex-fork/x.git",
+        "https://example.com/github-work/x.git",
+        "git@not-github-work:another-org/tool.git",
+        "/srv/mirrors/tool.git",
+        "file:///srv/mirrors/tool.git",
+    ],
+)
+def test_similar_or_local_remotes_stay_personal(sandbox, url):
+    repo, email, _, personal = sandbox
+    assert email(repo("repo", url)) == personal
 
 
 def test_repository_local_include_selects_work_without_a_remote(sandbox):

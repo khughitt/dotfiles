@@ -44,18 +44,27 @@
 	helper = 
 	helper = !/usr/bin/gh auth git-credential
 # The work identity follows the repository's remotes, not its place on disk, so
-# moving a checkout never switches identity: the work SSH host alias, then the
-# work organisation and user in scp-style and URL form. A work repository with no
-# remote carries its own include (git config --local include.path ~/.gitconfig-cainex).
+# moving a checkout never switches identity: the work SSH host alias in scp-style
+# and URL form, then the work organisation and user in any URL. GitHub owner names
+# are case-insensitive and these patterns are not, hence the letter classes. A work
+# repository with no remote, or whose only remote is a local path or file:// URL
+# without the owner's name in it, carries its own include
+# (git config --local include.path ~/.gitconfig-cainex).
 [includeIf "hasconfig:remote.*.url:git@github-work:*/**"]
 	path = ~/.gitconfig-cainex
-[includeIf "hasconfig:remote.*.url:*:CainexOfficial/**"]
+[includeIf "hasconfig:remote.*.url:github-work:*/**"]
 	path = ~/.gitconfig-cainex
-[includeIf "hasconfig:remote.*.url:**/CainexOfficial/**"]
+[includeIf "hasconfig:remote.*.url:ssh://git@github-work/**"]
 	path = ~/.gitconfig-cainex
-[includeIf "hasconfig:remote.*.url:*:keith-cainex/**"]
+[includeIf "hasconfig:remote.*.url:ssh://github-work/**"]
 	path = ~/.gitconfig-cainex
-[includeIf "hasconfig:remote.*.url:**/keith-cainex/**"]
+[includeIf "hasconfig:remote.*.url:*:[Cc][Aa][Ii][Nn][Ee][Xx][Oo][Ff][Ff][Ii][Cc][Ii][Aa][Ll]/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:**/[Cc][Aa][Ii][Nn][Ee][Xx][Oo][Ff][Ff][Ii][Cc][Ii][Aa][Ll]/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:*:[Kk][Ee][Ii][Tt][Hh]-[Cc][Aa][Ii][Nn][Ee][Xx]/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:**/[Kk][Ee][Ii][Tt][Hh]-[Cc][Aa][Ii][Nn][Ee][Xx]/**"]
 	path = ~/.gitconfig-cainex
 # Refuse a commit or merge whose author or committer is not the identity the
 # checkout's profile declares (lore's git-identity-check, which lore's install
