@@ -309,8 +309,8 @@ validate kernel, boot, device or other classes.
 - **Purpose:** keep container storage for the mindful stack off the root filesystem (the path name and dotfiles `systemd/user/mindful-docker.service`); the NVIDIA runtime is for GPU containers
 - **Confidence:** traced; the reason the data root sits on the DRAM-less P2 rather than the ADATA the README recommends for scratch is unrecorded
 - **Package owner:** none (`docker 1:29.8.0-1` ships no `daemon.json`)
-- **Tracked source:** none — a candidate for `hosts/titan/etc/docker/daemon.json` if adopted later; not adopted in this task
-- **Installed matches source:** n/a
+- **Tracked source:** `hosts/titan/etc/docker/daemon.json`
+- **Installed matches source:** yes — `just drift` 2026-12-24
 - **Persistence:** service-managed — read at daemon start; the enablement symlink persists across boots
 - **Previous value:** unknown — no earlier copy exists
 - **Vendor default:** no file — `dockerd` then uses `/var/lib/docker`, driver auto-selected (`overlay2` on ext4), no extra runtimes (`dockerd` documentation)

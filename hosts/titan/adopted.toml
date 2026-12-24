@@ -25,6 +25,10 @@ source = "etc/systemd/system/systemd-coredump@.service.d/50-titan.conf"
 installed = "/etc/systemd/system/systemd-coredump@.service.d/50-titan.conf"
 
 [[file]]
+source = "etc/docker/daemon.json"
+installed = "/etc/docker/daemon.json"
+
+[[file]]
 source = "etc/tmpfiles.d/ssd3-tmp.conf"
 installed = "/etc/tmpfiles.d/ssd3-tmp.conf"
 
