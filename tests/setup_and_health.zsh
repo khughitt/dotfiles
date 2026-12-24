@@ -3520,6 +3520,44 @@ PYTHON
 }
 
 
+test_registry_lookups_ignore_the_current_checkout() {
+  # On a records client, tasks refuses inside a project checkout whose records live on
+  # another host. The registry is host-wide, so the lookups must not depend on the cwd.
+  local tmp output checkout launcher
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  checkout="${tmp}/checkout"
+  mkdir -p "${tmp}/home" "${tmp}/bin" "$checkout" "${tmp}/prism/bin" "${tmp}/wali/bin"
+  cat > "${tmp}/bin/tasks" <<EOF
+#!/bin/sh
+case "\$PWD" in
+  "${checkout}"*) echo '{"error":{"kind":"records_on_titan"}}' >&2; exit 1 ;;
+esac
+[ "\$*" = "projects --paths --json" ] || exit 9
+printf '%s\\n' '{"projects":[{"prefix":"prism","root":"${tmp}/prism"},{"prefix":"wali","root":"${tmp}/wali"}]}'
+EOF
+  for launcher in prism/bin/prism wali/bin/walictl; do
+    printf '#!/bin/sh\nprintf "%%s in %%s\\n" "$1" "$PWD"\n' > "${tmp}/${launcher}"
+    chmod +x "${tmp}/${launcher}"
+  done
+  chmod +x "${tmp}/bin/tasks"
+
+  # The launched command still runs where the caller stood.
+  for launcher in prism walictl; do
+    output=$(cd "$checkout" && env -i HOME="${tmp}/home" PATH="${tmp}/bin:/usr/bin:/bin" \
+      "${repo_root}/bin/${launcher}" probe 2>&1) || \
+      fail "bin/${launcher} failed inside a project checkout: ${output}"
+    [[ "$output" == "probe in ${checkout}" ]] || \
+      fail "bin/${launcher} did not keep the caller's directory: ${output}"
+  done
+  output=$(cd "$checkout" && env -i HOME="${tmp}/home" PATH="${tmp}/bin:/usr/bin:/bin" \
+    bash -c 'source "$1"; dotfiles_project_root prism; pwd' bash \
+    "${repo_root}/lib/dotfiles-setup-data.bash" 2>&1) || \
+    fail "dotfiles_project_root failed inside a project checkout: ${output}"
+  [[ "$output" == "${tmp}/prism"$'\n'"${checkout}" ]] || \
+    fail "dotfiles_project_root gave the wrong root or moved the caller: ${output}"
+}
+
 prepare_mindful_owner_fixture() {
   local tmp="$1" command
   prepare_health_fixture "$tmp"
