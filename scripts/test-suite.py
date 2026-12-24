@@ -32,7 +32,8 @@ ZSH = [
     "layout_check",
     "justfile",
     "console_keymap",
-    "tmux_copy_output"
+    "tmux_copy_output",
+    "zshrc_mamba"
 ]
 ENVIRONMENT = [
     "PATH",

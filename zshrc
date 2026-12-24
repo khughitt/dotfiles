@@ -131,6 +131,9 @@ export MAMBA_EXE="$HOME/.local/bin/micromamba"
 export MAMBA_ROOT_PREFIX="$HOME/micromamba"
 
 if [[ -x "$MAMBA_EXE" ]]; then
+    # dev.zsh aliases mamba; when this file is sourced again, that alias would be
+    # expanded inside the hook's own `mamba()` definition.
+    unalias mamba 2>/dev/null
     __mamba_setup="$("$MAMBA_EXE" shell hook --shell zsh --root-prefix "$MAMBA_ROOT_PREFIX")" || return 1
     eval "$__mamba_setup"
     unset __mamba_setup
