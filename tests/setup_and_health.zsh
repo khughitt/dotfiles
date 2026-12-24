@@ -1102,44 +1102,34 @@ test_setup_ubuntu_omits_archive_fzf_and_zoxide() {
 }
 
 test_setup_ubuntu_links_fd_to_fdfind() {
-  local tmp output
+  local tmp output test_path
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
-  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data" "${tmp}/bin"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data" "${tmp}/bin" "${tmp}/system"
   printf '#!/bin/sh\nexit 0\n' > "${tmp}/bin/fdfind"
   chmod +x "${tmp}/bin/fdfind"
 
-  # Hide a host fd where that leaves the shell phase its tools; on a host whose
-  # fd shares /usr/bin with everything else, check the keep-existing-fd case.
-  local dir fd_free_path=""
-  for dir in ${(s.:.)PATH}; do
-    [[ -x "${dir}/fd" ]] || fd_free_path+="${fd_free_path:+:}${dir}"
-  done
-  local test_path="${tmp}/home/.local/bin:${tmp}/bin"
-  if PATH="$fd_free_path" command -v bash python3 >/dev/null 2>&1; then
-    test_path+=":${fd_free_path}"
-  else
-    test_path+=":${PATH}"
-  fi
+  # The host's own tools without its fd, which can share /usr/bin with the rest.
+  ln -s /usr/bin/*(N) "${tmp}/system/"
+  rm -f "${tmp}/system/fd" "${tmp}/system/fdfind"
+  test_path="${tmp}/home/.local/bin:${tmp}/bin:${tmp}/system"
 
-  local host_fd=false
-  PATH="$test_path" command -v fd >/dev/null 2>&1 && host_fd=true
-
-  output=$(TEST_PATH="$test_path" run_setup "$tmp" --link-only --headless --ubuntu --only shell 2>&1) || \
-    fail "Ubuntu shell setup failed: ${output}"
-  if [[ "$host_fd" == true ]]; then
-    [[ ! -e "${tmp}/home/.local/bin/fd" ]] || \
-      fail "Ubuntu shell setup replaced an fd already on PATH"
-  else
-    [[ "$(readlink "${tmp}/home/.local/bin/fd")" == "${tmp}/bin/fdfind" ]] || \
-      fail "Ubuntu shell setup did not link fd to fdfind: ${output}"
-  fi
-
-  rm -f "${tmp}/home/.local/bin/fd"
   output=$(TEST_PATH="$test_path" run_setup "$tmp" --link-only --headless --only shell 2>&1) || \
     fail "non-Ubuntu shell setup failed: ${output}"
   [[ ! -e "${tmp}/home/.local/bin/fd" ]] || \
     fail "non-Ubuntu shell setup linked fd to fdfind"
+
+  output=$(TEST_PATH="$test_path" run_setup "$tmp" --link-only --headless --ubuntu --only shell 2>&1) || \
+    fail "Ubuntu shell setup failed: ${output}"
+  [[ "$(readlink "${tmp}/home/.local/bin/fd")" == "${tmp}/bin/fdfind" ]] || \
+    fail "Ubuntu shell setup did not link fd to fdfind: ${output}"
+
+  rm -f "${tmp}/home/.local/bin/fd"
+  cp "${tmp}/bin/fdfind" "${tmp}/bin/fd"
+  output=$(TEST_PATH="$test_path" run_setup "$tmp" --link-only --headless --ubuntu --only shell 2>&1) || \
+    fail "Ubuntu shell setup with fd on PATH failed: ${output}"
+  [[ ! -e "${tmp}/home/.local/bin/fd" ]] || \
+    fail "Ubuntu shell setup shadowed an fd already on PATH"
 
   rm -rf "$tmp"
 }
@@ -3463,7 +3453,7 @@ test_setup_and_launchers_resolve_registered_checkouts_outside_home_d() {
   register_tmp_cleanup "$relocated_tmp"
   register_tmp_cleanup "$ext_xdg"
 
-  mkdir -p "${tmp}/home" "${tmp}/data" "${tmp}/bin"
+  mkdir -p "${tmp}/home/.dropbox" "${tmp}/data" "${tmp}/bin"
   install_test_stubs "$tmp"
 
   # Seed relocated checkouts outside $HOME/d (in $relocated_tmp) and tasks registry in $ext_xdg

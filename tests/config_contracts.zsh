@@ -122,6 +122,44 @@ test_zsh_pager_is_ansi_aware() {
 
 # zsh reads zshenv on every start, so an isolated root a caller exports (a scratch
 # tasks registry under XDG_CONFIG_HOME=$(mktemp -d)) must survive it.
+test_fzf_bindings_need_a_release_with_zsh_integration() {
+  local tmp output supported
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/bin"
+  cat > "${tmp}/bin/fzf" <<'EOF'
+#!/bin/sh
+if [ "$1" = --zsh ] && [ "$FZF_SUPPORTED" = true ]; then
+  printf '# bindings\nfzf_probe=loaded\nbindkey "^I" fzf-completion\n'
+  exit 0
+fi
+echo "unknown option: $1" >&2
+exit 2
+EOF
+  chmod +x "${tmp}/bin/fzf"
+  cat > "${tmp}/probe.zsh" <<'EOF'
+source "$FZF_FILE"
+print "rc=$? probe=${fzf_probe-none}"
+bindkey "^I"
+EOF
+
+  # shell/fzf loads its bindings only on a terminal, which script(1) supplies.
+  for supported in true false; do
+    output=$(env -i HOME="$tmp" PATH="${tmp}/bin:/usr/bin:/bin" TERM=xterm \
+      FZF_SUPPORTED="$supported" FZF_FILE="${repo_root}/shell/fzf" \
+      script -qec "zsh -fi '${tmp}/probe.zsh'" /dev/null </dev/null)
+    [[ "$output" != *"unknown option"* && "$output" == *"rc=0"* ]] || \
+      fail "shell/fzf reported an error (fzf --zsh supported: ${supported}): ${output}"
+    if [[ "$supported" == true ]]; then
+      [[ "$output" == *"probe=loaded"* && "$output" == *"expand-or-complete"* ]] || \
+        fail "shell/fzf did not load the bindings and restore Tab: ${output}"
+    else
+      [[ "$output" == *"probe=none"* ]] || \
+        fail "shell/fzf loaded bindings from an fzf without --zsh: ${output}"
+    fi
+  done
+}
+
 test_zshenv_keeps_inherited_xdg_roots() {
   local output
   output=$(env -i \
