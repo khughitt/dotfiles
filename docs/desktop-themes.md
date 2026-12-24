@@ -54,11 +54,11 @@ those accents from `primary`.
 | `tertiary`, `tertiary_fixed_dim` | third accent and its softer form: OpenCode headings and keywords; warnings, operators and emphasis. Neovim orange and magenta, yellow and purple in the `material` mood |
 | `error` | Neovim's red; OpenCode errors, removed lines and variables |
 | `error_container` | Neovim error diagnostics, and the red blended into deleted diff lines |
-| `surface` | the background Neovim blends its tints against; `glass.float` must differ from it |
+| `surface` | the background Neovim blends its tints against, and barbar's current tab; `glass.float` must differ from it |
 | `on_surface` | body text |
 | `on_surface_variant` | secondary text: Neovim's statusline and sidebar; OpenCode muted text, punctuation and diff context |
 | `outline` | comments; OpenCode borders, line numbers and block quotes. `glass.raised` must differ from it |
-| `outline_variant` | fainter than outline: Neovim concealed text; OpenCode subtle borders and rules. The template also gives it to `glass.raised` |
+| `outline_variant` | fainter than outline: Neovim quickfix line numbers and, dimmed, inactive tab text; OpenCode subtle borders and rules. The template also gives it to `glass.raised` |
 | `on_background`, `surface_variant` | required, but no current reader paints them |
 
 The required `glass` object holds the following colors. Color comparisons are
@@ -68,15 +68,15 @@ are forbidden as listed below.
 
 | Field | Colors | Constraint | Opacity |
 | --- | --- | --- | ---: |
-| chrome | Neovim statusline, tab line and sidebars; OpenCode's main background | hex color; registered | 0.35 |
-| cursorline | Neovim cursor line and lualine's mode badge; OpenCode elements such as the input | hex color; registered | 0.30 |
+| chrome | Neovim statusline and sidebars, and in barbar's tab bar the visible tabs other than the current one and the tab-page counter; OpenCode's main background | hex color; registered | 0.35 |
+| cursorline | Neovim cursor line and lualine's mode badge and, blended toward surface, barbar's inactive tabs and empty bar; OpenCode elements such as the input | hex color; registered | 0.30 |
 | tab_off | Neovim color column; OpenCode panels | hex color; registered | 0.30 |
 | raised | surfaces above chrome: lualine's second section, folds and the scrollbar; OpenCode menus. Also Neovim line numbers, as text | hex color; registered; differs from outline | 0.40 |
 | diff_added | background of added lines in Claude, Codex and OpenCode | fixed `#022800` | 0.55 |
 | diff_removed | background of removed lines in the same programs | fixed `#3d0100` | 0.55 |
 | selection | kitty's selection background, and the selection Claude paints itself | hex color; registered | 0.55 |
-| tab_on | the current tab's name for chrome; no reader paints it separately | equals chrome | alias |
-| tab_fill | the empty tab bar's name for tab_off; no reader paints it separately | equals tab_off | alias |
+| tab_on | checked alias that colors nothing on its own; barbar's current tab uses surface | equals chrome | alias |
+| tab_fill | checked alias that colors nothing on its own; barbar's empty bar uses cursorline | equals tab_off | alias |
 | selection_fg | kitty's selected text | hex color for selected foreground | opaque foreground |
 | float | Neovim floating windows, their borders and popup menus, kept solid | hex color; not a registered tone or root surface | opaque background |
 
