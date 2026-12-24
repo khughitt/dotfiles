@@ -32,12 +32,15 @@ def case(tmp_path):
         return subprocess.run([sys.executable, str(ROOT / 'lib/git-packing-policy.py'), mode, str(home), str(source)],
                               env=env, capture_output=True, timeout=5)
 
+    # Every hook the config declares runs a host command the fixture PATH lacks: disable each one it names.
+    declared = subprocess.run(['git', 'config', '--file', str(source / 'git/config'), '--name-only',
+                               '--get-regexp', r'^hook\..+\.command$'], env=env, capture_output=True, text=True, timeout=5)
+    assert declared.returncode == 0, f'git/config declares no hook commands: {declared.stderr}'
+    no_hooks = [arg for name in declared.stdout.splitlines()
+                for arg in ('-c', f"{name.removesuffix('.command')}.enabled=false")]
+
     def git(repo, *args, environment=None):
-        return subprocess.run(['git', '-C', str(repo), '-c', 'core.hooksPath=/dev/null',
-                               '-c', 'hook.identity-check.enabled=false', '-c', 'hook.index-health.enabled=false',
-                               '-c', 'hook.ops-policy-pre-commit.enabled=false',
-                               '-c', 'hook.ops-policy-commit-msg.enabled=false',
-                               '-c', 'hook.ops-policy-pre-push.enabled=false', *args],
+        return subprocess.run(['git', '-C', str(repo), '-c', 'core.hooksPath=/dev/null', *no_hooks, *args],
                               env=env if environment is None else environment, capture_output=True, timeout=5)
 
     def init(path):
