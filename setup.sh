@@ -183,10 +183,11 @@ if [[ "$MACOS" == "true" ]]; then
     PACKAGE_INSTALL_CMD="brew install"
     PACKAGE_UPDATE_CMD="brew update"
 elif [[ "$UBUNTU" == "true" ]]; then
-    # No fzf or zoxide: the archive's builds are too old for shell/. fzf needs
-    # 0.48+ for `fzf --zsh` (22.04 ships 0.29, 24.04 0.44), and zoxide 0.4's
-    # init declares zi() over zinit's zi alias. Install both upstream.
-    PACKAGES=("bat" "btop" "fd-find" "lsd" "ripgrep" "thefuck" "tldr" "visidata")
+    # No fzf, zoxide or lsd. shell/fzf needs 0.48+ for `fzf --zsh` (22.04 ships
+    # 0.29, 24.04 0.44), and the init of 22.04's zoxide 0.4 declares zi() over
+    # zinit's zi alias. 22.04 has no lsd, and apt installs nothing when one name
+    # is unknown. Install them upstream; shell/ works without them.
+    PACKAGES=("bat" "btop" "fd-find" "ripgrep" "thefuck" "tldr" "visidata")
     # Ubuntu's archive packages neither Nerd Fonts nor Weather Icons; install
     # them by hand on a graphical Ubuntu host.
     FONT_PACKAGES=()
@@ -388,6 +389,16 @@ function apply_manifest() {
     fi
 }
 
+# Debian's fd-find installs its binary as fdfind; shell/fzf and the fzf completion
+# helpers call fd. An fd the user installed is kept, on PATH or not.
+function link_fd_to_fdfind() {
+    local fdfind_path
+    if [[ "$UBUNTU" == "true" && ! -e "${HOME}/.local/bin/fd" ]] && ! command -v fd >/dev/null \
+        && fdfind_path="$(command -v fdfind)"; then
+        ln_s "$fdfind_path" "${HOME}/.local/bin/fd"
+    fi
+}
+
 # Function to install packages
 function install_packages() {
     if [[ "$SKIP_PACKAGES" == "true" ]]; then
@@ -436,6 +447,8 @@ function install_packages() {
                         # shellcheck disable=SC2086
                         run $PACKAGE_INSTALL_CMD "${FONT_PACKAGES[@]}"
                     fi
+                    # The shell phase ran before fd-find was installed.
+                    link_fd_to_fdfind
                 else
                     if [[ ! -x "/usr/bin/yay" && ! -x "$HOME/.local/bin/yay" ]]; then
                         echo "Installing yay AUR helper..."
@@ -722,13 +735,7 @@ function setup_shell_links() {
     generate_zsh_completion crush "${completion_dir}/_crush" completion zsh
     generate_zsh_completion codex "${completion_dir}/_codex" completion zsh
 
-    # Debian's fd-find installs its binary as fdfind; shell/fzf and the fzf
-    # completion helpers call fd.
-    local fdfind_path
-    if [[ "$UBUNTU" == "true" ]] && ! command -v fd >/dev/null \
-        && fdfind_path="$(command -v fdfind)"; then
-        ln_s "$fdfind_path" "${HOME}/.local/bin/fd"
-    fi
+    link_fd_to_fdfind
 }
 
 function link_noctalia_generated() {

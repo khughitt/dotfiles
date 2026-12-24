@@ -120,8 +120,6 @@ test_zsh_pager_is_ansi_aware() {
     zsh "${repo_root}/zshenv" || fail "zsh should configure an ANSI-aware pager"
 }
 
-# zsh reads zshenv on every start, so an isolated root a caller exports (a scratch
-# tasks registry under XDG_CONFIG_HOME=$(mktemp -d)) must survive it.
 test_fzf_bindings_need_a_release_with_zsh_integration() {
   local tmp output supported
   tmp=$(make_tmpdir)
@@ -160,6 +158,27 @@ EOF
   done
 }
 
+test_zoxide_fragment_loads_only_with_zoxide_installed() {
+  local tmp output zsh_path
+  zsh_path=$(command -v zsh)
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/empty" "${tmp}/bin"
+  printf '#!/bin/sh\necho zoxide_probe=loaded\n' > "${tmp}/bin/zoxide"
+  chmod +x "${tmp}/bin/zoxide"
+
+  output=$(env -i HOME="$tmp" PATH="${tmp}/empty" "$zsh_path" -fc \
+    'source "$1"; print "j=${+aliases[j]} v=${+aliases[v]}"' zsh "${repo_root}/shell/zoxide" 2>&1)
+  [[ "$output" == "j=0 v=1" ]] || \
+    fail "shell/zoxide without zoxide should define only v, silently: ${output}"
+
+  output=$(env -i HOME="$tmp" PATH="${tmp}/bin:/bin" "$zsh_path" -fc \
+    'source "$1"; print "probe=$zoxide_probe j=${+aliases[j]}"' zsh "${repo_root}/shell/zoxide" 2>&1)
+  [[ "$output" == "probe=loaded j=1" ]] || fail "shell/zoxide did not load zoxide: ${output}"
+}
+
+# zsh reads zshenv on every start, so an isolated root a caller exports (a scratch
+# tasks registry under XDG_CONFIG_HOME=$(mktemp -d)) must survive it.
 test_zshenv_keeps_inherited_xdg_roots() {
   local output
   output=$(env -i \

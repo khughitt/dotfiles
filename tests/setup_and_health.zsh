@@ -1085,7 +1085,7 @@ test_setup_headless_installs_no_font_packages() {
   done
 }
 
-test_setup_ubuntu_omits_archive_fzf_and_zoxide() {
+test_setup_ubuntu_omits_missing_and_stale_packages() {
   local tmp output
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
@@ -1095,23 +1095,27 @@ test_setup_ubuntu_omits_archive_fzf_and_zoxide() {
 
   [[ "$output" == *"[DRY-RUN] sudo apt install -y bat "* ]] || \
     fail "Ubuntu setup did not plan its packages: ${output}"
-  [[ "$output" != *" fzf"* && "$output" != *"zoxide"* ]] || \
-    fail "Ubuntu setup planned the archive's fzf or zoxide: ${output}"
+  [[ "$output" != *" fzf"* && "$output" != *"zoxide"* && "$output" != *" lsd"* ]] || \
+    fail "Ubuntu setup planned a package 22.04 lacks or ships too old: ${output}"
 
   rm -rf "$tmp"
+}
+
+# The host's own tools without its fd, which can share /usr/bin with the rest.
+link_host_tools_without_fd() {
+  mkdir -p "$1"
+  ln -s /usr/bin/*(N) "$1/"
+  rm -f "$1/fd" "$1/fdfind"
 }
 
 test_setup_ubuntu_links_fd_to_fdfind() {
   local tmp output test_path
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
-  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data" "${tmp}/bin" "${tmp}/system"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data" "${tmp}/bin"
   printf '#!/bin/sh\nexit 0\n' > "${tmp}/bin/fdfind"
   chmod +x "${tmp}/bin/fdfind"
-
-  # The host's own tools without its fd, which can share /usr/bin with the rest.
-  ln -s /usr/bin/*(N) "${tmp}/system/"
-  rm -f "${tmp}/system/fd" "${tmp}/system/fdfind"
+  link_host_tools_without_fd "${tmp}/system"
   test_path="${tmp}/home/.local/bin:${tmp}/bin:${tmp}/system"
 
   output=$(TEST_PATH="$test_path" run_setup "$tmp" --link-only --headless --only shell 2>&1) || \
@@ -1130,6 +1134,38 @@ test_setup_ubuntu_links_fd_to_fdfind() {
     fail "Ubuntu shell setup with fd on PATH failed: ${output}"
   [[ ! -e "${tmp}/home/.local/bin/fd" ]] || \
     fail "Ubuntu shell setup shadowed an fd already on PATH"
+
+  # An upstream fd is kept even while ~/.local/bin is not on PATH.
+  mv "${tmp}/bin/fd" "${tmp}/home/.local/bin/fd"
+  output=$(TEST_PATH="${tmp}/bin:${tmp}/system" \
+    run_setup "$tmp" --link-only --headless --ubuntu --only shell 2>&1) || \
+    fail "Ubuntu shell setup with an installed fd failed: ${output}"
+  [[ -f "${tmp}/home/.local/bin/fd" && ! -L "${tmp}/home/.local/bin/fd" ]] || \
+    fail "Ubuntu shell setup replaced an fd in ~/.local/bin: ${output}"
+
+  rm -rf "$tmp"
+}
+
+test_setup_ubuntu_links_fd_after_installing_packages() {
+  local tmp output
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data" "${tmp}/bin"
+  link_host_tools_without_fd "${tmp}/system"
+  # apt, reached through sudo, is what puts fdfind on a first run's PATH.
+  cat > "${tmp}/bin/sudo" <<'EOF'
+#!/bin/sh
+[ "$1 $2" = "apt install" ] || exit 0
+printf '#!/bin/sh\nexit 0\n' > "${0%/*}/fdfind"
+chmod +x "${0%/*}/fdfind"
+EOF
+  chmod +x "${tmp}/bin/sudo"
+
+  output=$(print y | TEST_PATH="${tmp}/home/.local/bin:${tmp}/bin:${tmp}/system" \
+    run_setup "$tmp" --headless --ubuntu --only shell,packages 2>&1) || \
+    fail "Ubuntu first run failed: ${output}"
+  [[ "$(readlink "${tmp}/home/.local/bin/fd")" == "${tmp}/bin/fdfind" ]] || \
+    fail "Ubuntu first run left fd unlinked after installing fd-find: ${output}"
 
   rm -rf "$tmp"
 }
@@ -2865,9 +2901,7 @@ test_setup_dropbox_ignore_phase_skips_without_dropbox() {
   cp "${repo_root}/setup.sh" "$fixture/setup.sh"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
 
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "dropbox-ignore phase failed without Dropbox: ${output}"
   [[ "$output" == *"[SKIPPING] Dropbox is not configured on this host"* ]] || \
@@ -2877,10 +2911,9 @@ test_setup_dropbox_ignore_phase_skips_without_dropbox() {
   [[ ! -d "$fixture/crush/.crush" && ! -e "${tmp}/home/d/rules.dropboxignore" ]] || \
     fail "phase wrote Dropbox state without Dropbox"
 
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" \
     bash "$fixture/setup.sh" --headless --link-only --check 2>&1 || true)
-  [[ "$output" != *"attr"* ]] || \
+  [[ "$output" == *"python3 with tomllib"* && "$output" != *"attr"* ]] || \
     fail "preflight checked attr without Dropbox: ${output}"
 }
 
@@ -2897,10 +2930,7 @@ test_dotfiles_health_skips_dropbox_checks_without_dropbox() {
   install_test_stubs "$tmp"
 
   set +e
-  output=$(HOME="${tmp}/home" XDG_CACHE_HOME="${tmp}/cache" \
-    XDG_CONFIG_HOME="${tmp}/config" XDG_DATA_HOME="${tmp}/data" \
-    XDG_STATE_HOME="${tmp}/home/.local/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1)
   set -e
   [[ "$output" != *"declared per-machine but syncing"* ]] || \
