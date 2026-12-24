@@ -111,8 +111,8 @@ dotfiles_project_root() {
             return 1
         fi
         # The registry is host-wide, but on a records client tasks refuses to run
-        # inside a project checkout, so ask from $HOME.
-        if ! json_out="$(cd "$HOME" && tasks projects --paths --json)"; then
+        # inside a project checkout, so ask from /.
+        if ! json_out="$(cd / && tasks projects --paths --json)"; then
             echo "dotfiles_project_root: tasks projects --paths --json failed for prefix '${prefix}'" >&2
             return 1
         fi

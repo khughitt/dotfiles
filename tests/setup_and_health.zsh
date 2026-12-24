@@ -3545,7 +3545,8 @@ test_registry_lookups_ignore_the_current_checkout() {
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   checkout="${tmp}/checkout"
-  mkdir -p "${tmp}/home" "${tmp}/bin" "$checkout" "${tmp}/prism/bin" "${tmp}/wali/bin"
+  # HOME deliberately does not exist: a first setup can ask before it is populated.
+  mkdir -p "${tmp}/bin" "$checkout" "${tmp}/prism/bin" "${tmp}/wali/bin"
   cat > "${tmp}/bin/tasks" <<EOF
 #!/bin/sh
 case "\$PWD" in
