@@ -1,3 +1,5 @@
+project_registry = "tasks"
+
 include = [
     "hostkit:install.toml",
 ]
@@ -13,6 +15,7 @@ include = [
 "$XDG_CONFIG_HOME/systemd/user/niri.service.d/stop-timeout.conf" = "systemd/user/niri.service.d/stop-timeout.conf"
 "$XDG_CONFIG_HOME/systemd/user/familiar-reap.service" = "systemd/user/familiar-reap.service"
 "$XDG_CONFIG_HOME/systemd/user/familiar-reap.timer" = "systemd/user/familiar-reap.timer"
+"$XDG_CONFIG_HOME/systemd/user/familiar-attention.service" = "systemd/user/familiar-attention.service"
 "$XDG_CONFIG_HOME/systemd/user/kernel-gate-nudge.service" = "systemd/user/kernel-gate-nudge.service"
 "$XDG_CONFIG_HOME/systemd/user/kernel-gate-nudge.timer" = "systemd/user/kernel-gate-nudge.timer"
 "$XDG_CONFIG_HOME/systemd/user/nm-wired-autoconnect.service" = "systemd/user/nm-wired-autoconnect.service"
@@ -26,3 +29,9 @@ include = [
 "$XDG_CONFIG_HOME/systemd/user/git-index-retention.timer" = "hostkit:systemd/user/git-index-retention.timer"
 "$XDG_CONFIG_HOME/systemd/user/git-index-health.service" = "hostkit:systemd/user/git-index-health.service"
 "$XDG_CONFIG_HOME/systemd/user/git-index-health.timer" = "hostkit:systemd/user/git-index-health.timer"
+"$XDG_CONFIG_HOME/systemd/user/records-publish.service" = "systemd/user/records-publish.service"
+"$XDG_CONFIG_HOME/systemd/user/records-publish.timer" = "systemd/user/records-publish.timer"
+"$XDG_CONFIG_HOME/systemd/user/records-backup.service" = "systemd/user/records-backup.service"
+"$XDG_CONFIG_HOME/systemd/user/records-backup.timer" = "systemd/user/records-backup.timer"
+"$XDG_CONFIG_HOME/systemd/user/records-pack.service" = "systemd/user/records-pack.service"
+"$XDG_CONFIG_HOME/systemd/user/records-pack.timer" = "systemd/user/records-pack.timer"

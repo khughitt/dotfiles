@@ -46,7 +46,7 @@ Link user units and selected maintenance timers using:
 
 Apply a Noctalia palette once to create the promoted theme; until then committed
 fallbacks apply. Enable host-specific units such as `familiar-reap.timer` only
-when their referenced project exists (`~/d/familiar` for Familiar). Mindful,
+when setup has linked the registered project. Mindful,
 Git-index retention and convergence have separate activation gates; see setup.
 
 ## NVMe power management and mounts
@@ -122,7 +122,7 @@ smartd -q showtests -c /etc/smartd.conf | grep "type L"
 
 Zero scheduled long tests is a failure if a long test was intended.
 
-## GPU fan floor (NVIDIA and Wayland)
+## GPU fan floor (NVIDIA NVML)
 
 The tracked daemon prevents repeated zero-RPM fan cycling on the configured GPU:
 
@@ -132,19 +132,32 @@ install -m 0644 systemd/system/gpu-fan-curve.service /etc/systemd/system/
 systemctl enable --now gpu-fan-curve
 ```
 
-It uses `nvidia-settings` with root and the live Wayland socket/runtime directory;
-`DISPLAY` alone is insufficient for this route. It discovers the socket rather
-than assuming a stable name. An XNVCtrl client reporting no coolers is not evidence
-that the GPU lacks fans. Read actual fan RPM while establishing a safe floor for
-new hardware; commanded PWM is not tachometer evidence.
+It drives NVML directly through `libnvidia-ml.so.1` as root using an isolated
+system Python interpreter (`python3 -I`) and clears its environment before
+loading NVML, so it needs no display server, Wayland socket, `nvidia-settings`,
+or `nvidia-smi`, and never touches a user's runtime directory or dconf state.
+An XNVCtrl client reporting no coolers is not evidence that the GPU lacks fans.
+Read actual fan RPM while establishing a safe floor for new hardware; commanded
+PWM is not tachometer evidence.
 
-The current curve uses a 45% floor, rising through 55/70% to 100% at 85 °C.
-Manual mode owns the entire curve. The daemon restores automatic mode on stop,
-signal, unreadable temperature or its 88 °C safety ceiling; ExecStopPost also
-attempts restoration. If the Wayland session disappears, driver access can fail,
-so verify fan state rather than assuming cleanup succeeded. The separate
-[capture helper](capture-host-setup.md) uses NVML and requires its own restoration
-trap for a persistent fan hold.
+The current curve uses a 45% floor, rising through 55/70% to 100% at 85 °C, and
+re-checks every fan's control policy and target every 60 s to undo silent
+external resets. Manual mode owns the entire curve. Failure policy:
+
+- NVML initialization failures (such as a driver/library version mismatch) are
+  logged once per distinct error as read failures, leave fans on card control,
+  and retry every 15 s.
+- Temperature or fan read/write failures while open are logged, attempt
+  best-effort restoration of automatic control across every fan, close the NVML
+  handle so the next retry re-initializes cleanly, and back off for 15 s.
+- Temperatures at or above the 88 °C safety ceiling hand every fan back to
+  automatic control once per overtemp episode and re-engage below 88 °C.
+- Stop, signal, and `ExecStopPost` run `--revert` via NVML (including in TTY
+  sessions). If NVML itself is unavailable (for example during a driver
+  mismatch), `--revert` logs the failure and exits cleanly; verify fan state
+  with `gpu-ctl status` after driver recovery. The separate
+  [capture helper](capture-host-setup.md) also uses NVML and requires its own
+  restoration trap for a persistent fan hold.
 
 `StartLimitIntervalSec` belongs in the systemd Unit section. Read the applied
 value with `systemctl show gpu-fan-curve -p StartLimitIntervalUSec`; ignored keys
@@ -251,14 +264,41 @@ for d in /usr/lib/modules/[0-9]*/; do
 done
 ```
 
-The local gate deliberately pins linux and linux-headers as a pair. Install
-root-owned copies; never let a root pacman hook execute a user-writable launcher:
+The local gate deliberately pins linux and linux-headers as a pair. From the
+owner's account, render the config using the registered Atoms checkout. Both the
+root hook and the user timer read the resulting absolute path. Inspect the
+rendered file before installing the root-owned copies.
 
 ```sh
-install -m 0755 bin/kernel-gate /usr/local/bin/kernel-gate
-install -m 0644 pacman/hooks/65-kernel-headers-sync.hook /etc/pacman.d/hooks/
-install -m 0644 pacman/kernel-gate.conf /etc/kernel-gate.conf
+(
+    set -eu
+    config=$(mktemp)
+    trap 'rm -f -- "$config"' EXIT
+    scripts/render-kernel-gate-config > "$config"
+    cat "$config"
+)
 ```
+
+For a host with no Atoms checkout, install the empty assignment from
+`pacman/kernel-gate.conf`. The status then reports certification as unknown.
+For a host with Atoms, preserve any existing `/etc/kernel-gate.conf` under a
+new backup name before replacement. Render again from the owner account and
+install the resulting file only after the renderer succeeds.
+
+```sh
+(
+    set -eu
+    config=$(mktemp)
+    trap 'rm -f -- "$config"' EXIT
+    scripts/render-kernel-gate-config > "$config"
+    sudo install -m 0755 bin/kernel-gate /usr/local/bin/kernel-gate
+    sudo install -m 0644 pacman/hooks/65-kernel-headers-sync.hook /etc/pacman.d/hooks/
+    sudo install -m 0644 "$config" /etc/kernel-gate.conf
+)
+```
+
+Rerender and reinstall the config whenever the Atoms checkout moves. To roll
+back the config, reinstall the saved copy with mode 0644.
 
 Add both packages to IgnorePkg in `/etc/pacman.conf`, preserving other entries:
 
@@ -275,8 +315,10 @@ pacman's effective plan with `pacman -Qu linux linux-headers`; available updates
 to both pinned packages must be marked ignored.
 
 Certification applies to the exact running kernel, including package rebuilds.
-The local atoms-recertify sweep is not shipped here; a new machine can legitimately
-report certification unknown until that separate owner supplies the environment.
+Titan's atoms-recertify sweep ships under `hosts/titan/` (script, user service and
+timer, installed by copy and checked by `just drift`); see
+[host configuration](host-configuration.md). Another machine can legitimately report
+certification unknown until it installs an equivalent sweep.
 
 ## Console keymap
 
@@ -291,10 +333,13 @@ systemctl restart systemd-vconsole-setup
 ```
 
 If no KEYMAP line exists, add `KEYMAP=us-tmux`. The map must live under the kbd
-search tree; keymap/sd-vconsole initramfs hooks also find it by name. Run
-`mkinitcpio -P` if the early-boot keymap must change. Alt+Left/Right no longer switch
+search tree beside the stock us map, which it includes by name; from the checkout
+`loadkeys` cannot resolve that include. The sd-vconsole initramfs hook finds both
+maps by name. Run `mkinitcpio -P` if the early-boot keymap must change, and check
+that it prints no `file not found` error for a keymap. Alt+Left/Right no longer switch
 VTs; Alt+F<n> still does. The protected console-keymap Zsh test compiles the map
-with loadkeys and checks Alt and Shift+Enter without taking the live console.
+beside the stock one with loadkeys, checks Alt and Shift+Enter, and runs the host's
+sd-vconsole hook over it where that is installed, without taking the live console.
 
 ## Keyring unlock at console login
 

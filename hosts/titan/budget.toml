@@ -1,5 +1,5 @@
 # titan: 32 logical CPUs (Threadripper 1950X). The CPU budget `host-budget` hands heavy jobs.
-# Responsiveness first. Reference: docs/runbooks/host-configuration.md (ops-eb9f2d).
+# Responsiveness first. Reference: docs/host-budget.md.
 
 [profiles.default] # short bursts such as test gates
 share = 0.5        # at most this fraction of the host's CPUs to one job
@@ -7,7 +7,7 @@ reserve = 4        # CPUs never handed out: desktop, terminals, the agents thems
 min = 1
 
 [profiles.long]    # a long run: expected to take more than about an hour; others share the host
-share = 0.25
+share = 0.125      # an eighth: at most 4 of 32 CPUs; load and other grants lower it
 reserve = 4
 min = 1
 
@@ -18,7 +18,7 @@ min = 1
 
 [audio]
 match = ["bitwig", "reaper", "ardour"]   # process name prefixes, case-insensitive
-share = 0.25       # replaces the profile's share while any match is running
+share = 0.125      # replaces the profile's share while any match is running: no larger than long
 reserve = 12       # replaces the profile's reserve while any match is running
 
 [scope]

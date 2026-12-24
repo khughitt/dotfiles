@@ -12,6 +12,67 @@ DOTFILES_NOCTALIA_GENERATED=(
     "zathura/noctaliarc:zathura/noctaliarc"
 )
 
+# Native rules for the Dropbox root's rules.dropboxignore, applied per device to
+# items created after the rule exists. Git replaces its index inode, so the
+# index rules cover each replacement. The directory rules keep disposable trees
+# from uploading before the dropbox-ignore-flux sweep would mark them. A rule
+# also matches a symlink or file of that name and splits an already-synced tree
+# (new items local, old ones synced). So .venv and .worktrees stay out, because
+# work-link's links must reach the peer, and so do generic names such as build
+# and dist. Every rule holds at any depth: a root-anchored rule names a checkout's
+# place in the tree and stops matching when it moves. A submodule's index rules
+# name its admin directory under .git/modules, never with ** before the index
+# basename, which would also hide refs such as refs/heads/index-x. A rule for one
+# project's cache is added only once that tree no longer syncs. setup.sh appends
+# the rules a host's file lacks.
+DOTFILES_DROPBOX_RULES=(
+    "**/.git/index*"
+    "**/.git/sharedindex*"
+    "**/.git/next-index-*"
+    "**/.git/modules/vendor/superpowers/index*"
+    "**/.git/modules/vendor/superpowers/sharedindex*"
+    "**/.git/modules/vendor/superpowers/next-index-*"
+    "**/.git/modules/vendor/agent-skills/index*"
+    "**/.git/modules/vendor/agent-skills/sharedindex*"
+    "**/.git/modules/vendor/agent-skills/next-index-*"
+    "**/.git/modules/web-ui/index*"
+    "**/.git/modules/web-ui/sharedindex*"
+    "**/.git/modules/web-ui/next-index-*"
+    "**/.git/modules/api/index*"
+    "**/.git/modules/api/sharedindex*"
+    "**/.git/modules/api/next-index-*"
+    "**/.git/modules/traefik-forward-auth/index*"
+    "**/.git/modules/traefik-forward-auth/sharedindex*"
+    "**/.git/modules/traefik-forward-auth/next-index-*"
+    "**/node_modules/"
+    "**/__pycache__/"
+    "**/.pytest_cache/"
+    "**/.ruff_cache/"
+    "**/.mypy_cache/"
+    "**/.uv-cache/"
+    "**/.snakemake/"
+    "**/obs/.cache/"
+)
+
+# Root-anchored rules that earlier setups and the manual submodule migration wrote.
+# setup.sh removes them in the same write that appends their depth-independent
+# replacements above, so no index or cache is unmatched in between.
+DOTFILES_DROPBOX_RETIRED_RULES=(
+    "/lore/.git/modules/vendor/superpowers/index*"
+    "/lore/.git/modules/vendor/superpowers/sharedindex*"
+    "/lore/.git/modules/vendor/superpowers/next-index-*"
+    "/mindful/v2/.git/modules/web-ui/index*"
+    "/mindful/v2/.git/modules/web-ui/sharedindex*"
+    "/mindful/v2/.git/modules/web-ui/next-index-*"
+    "/mindful/v2/.git/modules/api/index*"
+    "/mindful/v2/.git/modules/api/sharedindex*"
+    "/mindful/v2/.git/modules/api/next-index-*"
+    "/mindful/v2/.git/modules/traefik-forward-auth/index*"
+    "/mindful/v2/.git/modules/traefik-forward-auth/sharedindex*"
+    "/mindful/v2/.git/modules/traefik-forward-auth/next-index-*"
+    "/obs/.cache/"
+)
+
 # Per-machine state that applications write into this tree through the same
 # whole-directory ~/.config symlinks, and that must not cross to the other
 # machine: runtime caches, sockets, session databases, installed art. Each is
@@ -49,6 +110,7 @@ dotfiles_project_root() {
         ops) repo_dir="ops" ;;
         fam) repo_dir="familiar" ;;
         look) repo_dir="lookout" ;;
+        ohai) repo_dir="ohai" ;;
         *) repo_dir="$prefix" ;;
     esac
     if command -v tasks >/dev/null 2>&1; then
@@ -56,7 +118,9 @@ dotfiles_project_root() {
             echo "dotfiles_project_root: python3 is required when tasks is installed" >&2
             return 1
         fi
-        if ! json_out="$(tasks projects --paths --json)"; then
+        # The registry is host-wide, but on a records client tasks refuses to run
+        # inside a project checkout, so ask from /.
+        if ! json_out="$(cd / && tasks projects --paths --json)"; then
             echo "dotfiles_project_root: tasks projects --paths --json failed for prefix '${prefix}'" >&2
             return 1
         fi

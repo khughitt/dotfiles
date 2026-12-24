@@ -16,7 +16,7 @@ if [[ -d /opt/homebrew ]]; then
     eval "$(/opt/homebrew/bin/brew shellenv)"
 fi
 
-export PATH=$HOME/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.gem/ruby/3.4.0/bin:$HOME/go/bin:$HOME/.yarn/bin:$PATH
+export PATH=$HOME/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.elan/bin:$HOME/.gem/ruby/3.4.0/bin:$HOME/go/bin:$HOME/.yarn/bin:$PATH
 
 export BROWSER=firefox
 export EDITOR=nvim
@@ -27,6 +27,9 @@ export PDFVIEWER=zathura
 export SYSTEMD_EDITOR=nvim
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+
+# conflicts with colorscheme handling
+export GLOW_TEXT_SIZING=off
 
 # hostname (use existing if already set)
 export HOSTNAME="${HOSTNAME:-$(hostname)}"
@@ -132,9 +135,6 @@ export BUN_INSTALL_CACHE_DIR="$CACHE_DIR/bun/install/cache"
 # ripgrep
 export RIPGREP_CONFIG_PATH="$DOTFILES/ripgreprc"
 
-# rofi x proj
-export ROFI_PROJ_DIR="$DOTFILES/rofi/rofi-proj"
-
 # uv
 export UV_CONCURRENT_DOWNLOADS=3
 
@@ -155,6 +155,5 @@ export SUDO_ASKPASS=/usr/bin/ksshaskpass
 #     export SSH_AUTH_SOCK=$SOCK
 # fi
 
-# familiar-forge post-split configuration (Phase 3 repository split)
-export FAMILIAR_FORGE_THEME_DIR="$HOME/d/familiar-cats"
+# familiar-forge graph state
 export FAMILIAR_FORGE_THEME_GRAPH_DIR="$HOME/.local/share/familiar-forge/graphs/cats"

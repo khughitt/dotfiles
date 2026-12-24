@@ -3,9 +3,6 @@
 # bat
 alias bat='bat --wrap=never --paging=never'
 
-# cats
-alias cats="$HOME/d/cats/.venv/bin/cats"
-
 # cd
 alias dl='cd ~/downloads'
 alias dots='cd $DOTFILES'

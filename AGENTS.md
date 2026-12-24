@@ -34,8 +34,9 @@ explicit integration check before live use. A policy skip proves neither suite
 correctness nor host health. `verify` includes actual host inspection.
 
 Portable CI covers five fake-host Python modules, not the full suite, desktop,
-GPU, systemd or installed console behavior. `just ci-hygiene` omits private records
-and live promoted state. `ci_suite_refs` remains empty. Local hook installation,
+GPU, systemd or installed console behavior. `just ci-hygiene` omits the private task
+records; its glass check still inspects a promoted palette where one exists, which a
+fresh runner lacks. `ci_suite_refs` remains empty. Local hook installation,
 workflow publication and host activation require their own authority; merging
 source installs no hooks. Hosted broad work must explicitly set TT_FORCE=1.
 See development for the exact CI contract, excluded work and evidence limits.
@@ -44,7 +45,7 @@ See development for the exact CI contract, excluded work and evidence limits.
 
 - `setup.sh`, `install.toml`, `install-linux.toml`, `install-graphical.toml`, `lib/` — host installer and link manifests.
 - `bin/`, `shell/`, `nvim/`, `kitty/`, `niri/`, `noctalia/`, `systemd/` — commands and configuration.
-- `docs/` — seven current subject references.
+- `docs/` — eight current subject references.
 - `tests/` — focused and full test suites and their fixtures.
 - `scripts/` — the repository's own gates and maintenance scripts (hygiene, code
   checks, test front doors, agent-session probes).
@@ -66,13 +67,11 @@ not a source tree):
 
 ## Rules
 
-- Update subject references when their source behavior changes. Keep public docs
-  current, undated and free of task IDs or private evidence locators. Historical
-  decisions and plans belong in records, not the public reference directory.
+- Keep public docs free of task IDs and private evidence locators.
 - Preserve functional cheatsheets, copied plugin provenance and vendored tooling;
   upstream owners maintain those artifacts.
 - Runtime health, setup installation and live desktop checks are explicit host
-  actions. Never run live setup from a worktree or repoint a host launcher into one.
+  actions. Never run live setup from a worktree.
 - Main configuration is linked into the live home, including git/config. A
   comment-only change there still requires the live-integration authorization.
 - Preserve pending host work under an open task before removing its source prose.

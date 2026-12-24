@@ -34,14 +34,6 @@ glass.saturation: 1
 glass.inactive.saturation: 1
 glass.iridescence: 0.8
 glass.inactive.iridescence: 0.8
-glass.aurora: 0
-glass.inactive.aurora: 0
-glass.auroraDriftHz: 4
-glass.inactive.auroraDriftHz: 4
-glass.auroraColorA: "#3dffb0"
-glass.inactive.auroraColorA: "#3dffb0"
-glass.auroraColorB: "#7a5cff"
-glass.inactive.auroraColorB: "#7a5cff"
 glass.bypass.backdrop: false
 glass.bypass.distortion: false
 glass.bypass.refraction: false
@@ -51,7 +43,6 @@ glass.bypass.tint: false
 glass.bypass.saturation: false
 glass.bypass.noise: false
 glass.bypass.iridescence: false
-glass.bypass.aurora: false
 terminal.background.opacity.active: 0
 terminal.background.opacity.inactive: 0
 terminal.apps:
@@ -82,3 +73,16 @@ _wallpapers:
     glass.inactive.roughness: 0.15
     glass.roughness: 0.14
     glass.inactive.noise: 0.02
+  019ae6b9:
+    _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20221124_181254155.jpg
+    glass.thickness: 20.1
+    glass.jellyRipple: 0.115
+    glass.jellyFlex: 0.0046
+    glass.inactive.bevelProfile: 6.3
+    glass.bevelProfile: 2.8
+  dcc23947:
+    _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20240513_155720885.jpg
+    glass.bypass.refraction: true
+    glass.bypass.distortion: true
+    glass.paneShiftX: 10
+    compositor.gaps: 25

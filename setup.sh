@@ -22,6 +22,7 @@ LOOKOUT_ROOT="$(dotfiles_project_root look)"
 # The hostkit checkout, reached the same way: hostkit-links converges manifests and units.
 HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
 FAMILIAR_ROOT="$(dotfiles_project_root fam)"
+OHAI_ROOT="$(dotfiles_project_root ohai)"
 
 # Parse command line arguments
 HEADLESS=false
@@ -43,6 +44,7 @@ VALID_PHASES=(
     shell
     graphical-config
     common-config
+    hostkit-policy
     systemd
     kitty
     lookout
@@ -581,7 +583,7 @@ function setup_preflight() {
         test -x "${WALI_ROOT}/bin/walictl" || missing=1
 
     preflight_check "ops checkout" "git clone git@github.com:khughitt/ops.git ${OPS_ROOT}" \
-        test -x "${OPS_ROOT}/bin/obs-index" || missing=1
+        test -f "${OPS_ROOT}/systemd/user/obs-index.service" || missing=1
 
     preflight_check "hostkit checkout" "ensure ${HOSTKIT_ROOT} is synced or cloned (see ops/docs/tooling.md)" \
         test -x "${HOSTKIT_ROOT}/bin/hostkit-links" || missing=1
@@ -675,9 +677,44 @@ function setup_external_clones() {
     setup_prism_dependencies
 }
 
+function link_familiar_checkout() {
+    if [[ -d "$FAMILIAR_ROOT" ]]; then
+        ln_s "$FAMILIAR_ROOT" "${XDG_CONFIG_HOME}/dotfiles/familiar"
+    fi
+}
+
+function link_ohai_checkout() {
+    if [[ -f "${OHAI_ROOT}/src/shell.qml" ]]; then
+        ln_s "$OHAI_ROOT" "${XDG_CONFIG_HOME}/dotfiles/ohai"
+    fi
+}
+
+function apply_graphical_manifest() {
+    local prism_template="${PRISM_ROOT}/integrations/niri/noctalia-palette.template"
+
+    apply_manifest "${DOTS_HOME}/install-graphical.toml"
+    ln_s "$prism_template" "${XDG_CONFIG_HOME}/noctalia/prism-palette.template"
+    link_familiar_checkout
+    link_ohai_checkout
+}
+
 function setup_shell_links() {
     phase "Shell links"
+    if [[ -n "${CATS_ROOT:-}" &&
+        ( "$CATS_ROOT" != /* || ! -f "$CATS_ROOT/.venv/bin/cats" ||
+            ! -x "$CATS_ROOT/.venv/bin/cats" ) ]]; then
+        echo "CATS_ROOT must be an absolute Cats checkout with an installed .venv/bin/cats" >&2
+        return 1
+    fi
+
     apply_manifest "${DOTS_HOME}/install.toml"
+    if [[ -n "${CATS_ROOT:-}" ]]; then
+        ln_s "$CATS_ROOT/.venv/bin/cats" "${HOME}/.local/bin/cats"
+    fi
+
+    if [[ -r "${WALI_ROOT}/shell/wali.zsh" ]]; then
+        ln_s "${WALI_ROOT}/shell/wali.zsh" "${XDG_CONFIG_HOME}/dotfiles/wali.zsh"
+    fi
 
     local completion_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/zsh/site-functions"
     ensure_dir "$completion_dir"
@@ -755,7 +792,7 @@ function setup_graphical_config_links() {
     local niri_generated="${prism_generated}/prism.kdl"
     local kitty_generated="${prism_generated}/kitty.conf"
     local niri_generated_before=""
-    apply_manifest "${DOTS_HOME}/install-graphical.toml"
+    apply_graphical_manifest
 
     ensure_dir "${DOTS_HOME}/prism/$(hostname)/contexts"
     ln_s "${DOTS_HOME}/prism/$(hostname)" "${XDG_CONFIG_HOME}/prism"
@@ -820,11 +857,6 @@ function setup_common_config_links() {
     local fzf_theme
     apply_manifest "${DOTS_HOME}/install.toml"
 
-    if [[ -f "${DOTS_HOME}/hosts/$(hostname)/budget.toml" ]]; then
-        ensure_dir "${XDG_CONFIG_HOME}/hostkit"
-        ln_s "${DOTS_HOME}/hosts/$(hostname)/budget.toml" "${XDG_CONFIG_HOME}/hostkit/budget.toml"
-    fi
-
     fzf_theme="${XDG_CACHE_HOME:-${HOME}/.cache}/noctalia/fzf.conf"
     ensure_dir "${fzf_theme%/*}"
     [[ -e "$fzf_theme" ]] || run touch "$fzf_theme"
@@ -837,11 +869,27 @@ function setup_common_config_links() {
         "${HOME}/.cache/noctalia/nvim-glass/current/opencode-theme.json"
 }
 
+# The host's hostkit policies and nothing else, so that `--only hostkit-policy` links
+# a new policy on a running host without touching any other state. governor.toml is
+# the job governor's policy; budget.toml is the policy of the host-budget it replaces.
+# Each is linked when the host directory has it.
+function setup_hostkit_policy_links() {
+    phase "Hostkit policy links"
+    local host_dir policy
+    host_dir="${DOTS_HOME}/hosts/$(hostname)"
+
+    for policy in governor.toml budget.toml; do
+        [[ -f "${host_dir}/${policy}" ]] || continue
+        ln_s "${host_dir}/${policy}" "${XDG_CONFIG_HOME}/hostkit/${policy}"
+    done
+}
+
 function setup_systemd_user_units() {
     [[ "$MACOS" != "true" ]] || return 0
 
     phase "Systemd user units"
     apply_manifest "${DOTS_HOME}/install-linux.toml"
+    link_familiar_checkout
 
     if [[ "$ENABLE_USER_TIMERS" == "true" ]]; then
         run systemctl --user daemon-reload
@@ -891,7 +939,7 @@ function setup_application_config_links() {
     phase "Application config links"
 
     if [[ "$HEADLESS" == "false" ]]; then
-        apply_manifest "${DOTS_HOME}/install-graphical.toml"
+        apply_graphical_manifest
     fi
     apply_manifest "${DOTS_HOME}/install.toml"
     run python3 "${DOTS_HOME}/lib/git-packing-policy.py" write "$HOME" "$DOTS_HOME"
@@ -907,6 +955,7 @@ function setup_noctalia_plugins() {
     ln_s "${WALI_ROOT}/integrations/noctalia-plugin" "${plugin_dir}/wali-panel"
     ln_s "${PRISM_ROOT}/integrations/noctalia-plugin" "${plugin_dir}/prism"
     ln_s "${RESOURCE_ALERT_ROOT}" "${plugin_dir}/resource-pressure-alert"
+    ln_s "${FAMILIAR_ROOT}/integrations/noctalia-plugin" "${plugin_dir}/familiar"
 
     # The links are what dotfiles-health requires and they need nothing running, so
     # every pass makes them. Only enabling talks to Noctalia; when it is not up, name
@@ -915,12 +964,14 @@ function setup_noctalia_plugins() {
         echo "Noctalia is not running; its plugins are linked but not enabled." \
             "Run 'noctalia msg plugins enable khughitt/wali-panel' and" \
             "'noctalia msg plugins enable khughitt/prism' and" \
-            "'noctalia msg plugins enable khughitt/resource-pressure-alert' once it is up."
+            "'noctalia msg plugins enable khughitt/resource-pressure-alert' and" \
+            "'noctalia msg plugins enable khughitt/familiar' once it is up."
         return 0
     fi
     run noctalia msg plugins enable khughitt/wali-panel
     run noctalia msg plugins enable khughitt/prism
     run noctalia msg plugins enable khughitt/resource-pressure-alert
+    run noctalia msg plugins enable khughitt/familiar
 }
 
 function setup_mime_links() {
@@ -928,6 +979,7 @@ function setup_mime_links() {
 
     phase "MIME links"
     apply_manifest "${DOTS_HOME}/install-linux.toml"
+    link_familiar_checkout
     if [[ "$LINK_ONLY" != "true" ]] && command -v update-mime-database >/dev/null; then
         run update-mime-database "${HOME}/.local/share/mime"
     fi
@@ -950,15 +1002,41 @@ function setup_dropbox_ignores() {
         return 1
     fi
 
-    # Git replaces its index inode; native rules also ignore each replacement.
-    local rules_file="${HOME}/d/rules.dropboxignore" existing_rules=""
-    local git_rules=$'**/.git/index*\n**/.git/sharedindex*\n**/.git/next-index-*'
+    # Append, as one block, each native rule the host's file lacks as a line. A
+    # file holding retired rules is rewritten in place (the client watches it)
+    # without them, keeping every other line, in the same write as the append.
+    local rules_file="${HOME}/d/rules.dropboxignore" rule missing_rules="" retired_found=false
     if [[ -d "${HOME}/d" ]]; then
-        if [[ -e "$rules_file" ]]; then
-            existing_rules=$(tail -n 3 -- "$rules_file")
+        if [[ -e "$rules_file" ]] && ! [[ -f "$rules_file" && -r "$rules_file" ]]; then
+            echo "cannot read ${rules_file} as a regular file"
+            return 1
         fi
-        if [[ "$existing_rules" != "$git_rules" ]]; then
-            run bash -c 'printf "\n%s\n" "$2" >> "$1"' bash "$rules_file" "$git_rules"
+        for rule in "${DOTFILES_DROPBOX_RULES[@]}"; do
+            if [[ -e "$rules_file" ]] && grep -Fxq -- "$rule" "$rules_file"; then
+                continue
+            fi
+            missing_rules+="${missing_rules:+$'\n'}${rule}"
+        done
+        for rule in "${DOTFILES_DROPBOX_RETIRED_RULES[@]}"; do
+            if [[ -f "$rules_file" ]] && grep -Fxq -- "$rule" "$rules_file"; then
+                retired_found=true
+            fi
+        done
+        if [[ "$retired_found" == "true" ]]; then
+            # grep exits 1 when every line is retired; the x keeps trailing newlines.
+            local rules_text
+            rules_text="$(
+                grep -Fvx -f <(printf '%s\n' "${DOTFILES_DROPBOX_RETIRED_RULES[@]}") -- "$rules_file"
+                (($? <= 1)) || exit 1
+                printf x
+            )" || return 1
+            rules_text="${rules_text%x}"
+            if [[ -n "$missing_rules" ]]; then
+                rules_text+=$'\n'"${missing_rules}"$'\n'
+            fi
+            run bash -c 'printf "%s" "$2" > "$1"' bash "$rules_file" "$rules_text"
+        elif [[ -n "$missing_rules" ]]; then
+            run bash -c 'printf "\n%s\n" "$2" >> "$1"' bash "$rules_file" "$missing_rules"
         fi
     else
         echo "[SKIPPING] Dropbox root not present: ${HOME}/d"
@@ -1007,6 +1085,7 @@ run_phase external-clones setup_external_clones
 run_phase shell setup_shell_links
 run_phase graphical-config setup_graphical_config_links
 run_phase common-config setup_common_config_links
+run_phase hostkit-policy setup_hostkit_policy_links
 run_phase systemd setup_systemd_user_units
 run_phase kitty setup_kitty_overrides
 run_phase lookout setup_lookout

@@ -106,17 +106,21 @@ function yank {
 }
 
 # translate (中文 -> 英語)
-function tt {
-  sdcv -c "$1"
-  echo "------------------------\n"
-  trans zh-TW:en "$1"
-}
+# function trans {
+#   sdcv -c "$1"
+#   echo "------------------------\n"
+#   trans zh-TW:en "$1"
+# }
 
 # preview generated colormage palettes
 function color_preview {
-  local img base x
+  local img base x palette_dir="${1:-${COLORMAGE_PALETTE_DIR:-}}"
+  if [[ ! -d "$palette_dir" ]]; then
+    print -u2 'color_preview: pass a palette directory or set COLORMAGE_PALETTE_DIR'
+    return 1
+  fi
 
-  for img in ~/d/colors/_inc/*-preview.jpg; do
+  for img in "$palette_dir"/*-preview.jpg(N); do
     echo "$img"
     kitty +kitten icat "$img"
 

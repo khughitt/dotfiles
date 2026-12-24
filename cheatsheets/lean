@@ -1,0 +1,159 @@
+-- cli
+lean --run in.lean
+
+-- import
+import Module
+open Module    -- from Module import *
+
+-- evaluation
+#eval 1 + 2
+
+-- assignment
+def x : String := "..."
+def fn (x: Nat) : Nat := x + x
+
+-- monadic bind (used in do blocks; unwraps IO action results)
+let x <- action..
+
+-- equality
+=
+
+-- built-in types
+Bool
+Nat
+Int
+Float
+Char
+String
+
+-- functions
+def fn (x: Nat) : Nat := x + x
+
+-- anonymous functions
+fun x => x + 1
+fun (x: Int) => x + 1
+fun
+  | 0 => none
+  | n + 1 => some n
+
+-- structures
+structure Point where
+  x : Float
+  y : Float
+
+-- inductive types ("recursive sum types)
+inductive Bool where
+  | false : Bool
+  | true : Bool
+
+inductive Nat where
+  | zero : Nat
+  | succ (n : Nat) : Nat
+
+-- type defs
+def Str : Type := String
+
+-- strings
+"foo"
+String.append
+s!"Hi {user}
+
+-- characters
+'x'
+
+-- conditionals
+if .. then .. else
+
+-- connectives
+A ∧ B  -- A and B
+A ∨ B  -- A or B
+A → B  -- implication
+¬A     -- negation
+
+-- product types
+Prod α β
+α × β
+def fives : String × Int := ("five", 5)
+
+-- sum types
+Sum α β 
+α⊕ β 
+
+-- lists
+def colors : List String :=
+ ["red", "blue"]
+
+def red := colors[0]
+
+-- list cons
+1 :: [2, 3]   -- [1, 2, 3]
+
+-- pattern-matching
+def isZero (n:Nat) : Bool :=
+  match n with
+    | Nat.zero => true
+    | Nat.succ k => false
+
+def depth (p : Point3D) : Float :=
+  match p with
+  | { x:= h, y := w, z := d } => d
+
+-- "[]" = nil
+def length (α : Type) (xs : List α) : Nat :=
+  match xs with
+  | [] => 0
+  | y :: ys => Nat.succ (length α ys)
+
+-- implicit syntax
+def length : List α → Nat
+  | [] => 0
+  | y :: ys => Nat.succ (length ys)
+
+-- negation
+Not(..)
+
+-- effects ("do" notation)
+def main : IO Unit := do
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+
+-- function composition (\comp)
+(f ∘ g) x
+
+-- pipeline operator
+#eval a
+  |> b
+  |> c
+
+-- i/o
+let stdin ← IO.getStdin
+let input <- stdin.getLine
+
+let stdout ← IO.getStdout
+stdout.putStrLn "foo"
+
+-- placeholder for a proof
+by sorry
+
+-- propositions as types
+theorem proof1 : 2 = 2 := by -- "theorem" used instead of "def" for proposition proofs
+  rfl 
+
+-- tactics
+decide  -- decision procedures; program that can check if statement is true/false
+rfl     -- reflexive a=a
+simp    -- rewrites goal to as simple a form as possible
+grind   -- automatic proover (smt solvers)
+rw [..]     -- rewrite "y" -> "x"
+rw [←, ..]  -- rewrite "x" -> "y"
+repeat rw [...]   -- multiple instances
+
+-- suggestions
+by apply?
+
+
+--------------------------------------------------------------------------------
+-- sources:
+-- 1. https://lean-lang.org/functional_programming_in_lean/
+--------------------------------------------------------------------------------
+-- vi:syntax=lean

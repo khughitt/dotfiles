@@ -14,18 +14,22 @@ That mode reports unmet prerequisites with their fixes without installing them.
 Ordinary setup reports preflight findings and continues through selected phases;
 read its final failure summary rather than treating a partial setup as complete.
 
-The installation expects sibling checkouts (hostkit, ops, wali, prism, lookout and
-others). Each resolves through the tasks registry, falling back to
-`$WORKTREE_SCAN_ROOT/<name>`, which defaults to `~/d`; set it on a host with a
-different layout. Shared commands come from ops, hostkit and tasks; the task
-registry must exist. Manifest phases need `python3` 3.11 or newer for `tomllib`.
-Dropbox ignore marks need `attr`; on a host without `~/.dropbox` the
+Shared commands come from ops, hostkit and tasks. Register the projects on
+each host so setup can find them independently of checkout layout. A project
+missing from the registry falls back to `$WORKTREE_SCAN_ROOT/<name>`, which
+defaults to `~/d`; set it on a host with a different layout. Manifest phases need
+hostkit's checkout and `python3` 3.11 or newer for `tomllib`.
+
+Dropbox ignore marks need `attr`. On a host without `~/.dropbox` the
 `dropbox-ignore` phase and the matching health checks are skipped, because no
-Dropbox client is syncing the tree. Headless Linux setup installs no font packages,
-and the Ubuntu list has none because the archive packages neither font set.
-The Ubuntu list also omits fzf and zoxide, whose archive builds are too old for
-the shell configuration; install them upstream. The Ubuntu shell phase links
-`~/.local/bin/fd` to `fdfind` when no `fd` is on PATH.
+Dropbox client is syncing the tree.
+
+Headless Linux setup installs no font packages, and the Ubuntu list has none
+because the archive packages neither font set. The Ubuntu list also omits fzf and
+zoxide, whose archive builds are too old for the shell configuration; install them
+upstream. The Ubuntu shell phase links `~/.local/bin/fd` to `fdfind` when no `fd`
+is on PATH.
+
 Graphical setup also needs the installed niri-material build, Noctalia v5 and
 Prism's dependencies and sink requirements. `prism requirements` names missing
 sink capabilities. Familiar and Prism dependencies are checked when their package
@@ -45,19 +49,66 @@ host state.
 `--headless` omits desktop setup; `--ubuntu` (`-u`) and `--macos` (`-m`) select
 platform variants. This repository's primary target is Arch Linux.
 
+### Per-host files
+
+A new graphical host needs two tracked files, named after its `hostname`, before the
+graphical-config phase. `./setup.sh --check` does not report either as missing.
+
+- `niri/host-<hostname>.kdl`: machine-specific niri settings such as startup commands,
+  GPU environment and lid switches. The phase selects it through
+  `~/.local/state/niri/host.kdl` and fails without it. Start from
+  [host-titan.kdl](../niri/host-titan.kdl) for a desktop or
+  [host-europa.kdl](../niri/host-europa.kdl) for a laptop; the latter switches the
+  built-in display off when an external one is attached.
+- `kitty/<hostname>.conf`: selects the OS overrides and sets the font size. Without
+  it kitty starts with neither. Start from [titan.conf](../kitty/titan.conf).
+
+These are optional:
+
+- `wali/<hostname>/config.toml`: setup skips its link when the file is absent.
+- `hosts/<hostname>/governor.toml` and `budget.toml`: see the hostkit-policy phase below.
+
+Setup creates `prism/<hostname>/` itself.
+
 ## Phases and refresh
 
 `--only` accepts comma-separated phase names:
 
 ```text
-preflight external-clones shell graphical-config common-config systemd
-kitty lookout app-config noctalia-plugins mime dropbox-ignore tmux packages
+preflight external-clones shell graphical-config common-config hostkit-policy
+systemd kitty lookout app-config noctalia-plugins mime dropbox-ignore tmux
+packages
 ```
 
 Without `--only`, setup runs its normal sequence. Link declarations in
 [install.toml](../install.toml), [install-linux.toml](../install-linux.toml) and
 [install-graphical.toml](../install-graphical.toml) are applied by `hostkit-links`;
 [setup.sh](../setup.sh) and [lib](../lib/) define phase behavior.
+The common and Linux manifests resolve cross-checkout links through the tasks
+registry. Setup also uses registered roots for Prism's Noctalia input, Familiar's
+desktop and service launchers, Ohai's notification renderer, and Wali's Zsh
+helpers. Rerun the affected setup phases after updating the registry following a
+move.
+
+The hostkit-policy phase links the `governor.toml` and the `budget.toml` of
+`hosts/<host>/`, each when that directory has it, into `~/.config/hostkit/`,
+and does nothing else. `./setup.sh --link-only --headless --only hostkit-policy`
+therefore links a host's policy without touching any other installed state.
+The policy's units are installed separately: see
+[host configuration](host-configuration.md#job-governor-units).
+
+For Cats, pass its checkout as `CATS_ROOT` to the shell phase
+after preparing its virtual environment. Setup links the installed `cats`
+command into `~/.local/bin`. Re-create the virtual environment at the new
+location after a move, then rerun the shell phase with the new root.
+Install `lit-walk` on `PATH` if you use its aliases.
+Set `CLAUDE_SCIENCE_PLUGIN_DIR` in the private shell configuration if you
+use `clp`. Pass a palette directory to `color_preview` or set
+`COLORMAGE_PALETTE_DIR` to use it without an argument. For private Familiar pins, use a normalized Git `remote:` or a
+unique `project:` basename to keep the same identity across checkout moves.
+
+The linked [hostkit configuration](../hostkit/config.toml)
+enables the host's worktree setup, cleanup and smoke-process rules.
 
 ```sh
 ./setup.sh --link-only --headless --only shell,systemd
@@ -69,12 +120,22 @@ Ordinary setup runs that project's `just setup`, links its launcher and checks
 checkouts and failed installs fail the phase. `--only lookout` refreshes it alone.
 
 For Noctalia plugins, run ordinary setup, start or reload Noctalia v5, then run
-`./setup.sh --only noctalia-plugins`. This links Wali, Prism and Resource Pressure
-Alert from their owning sibling repositories. If Noctalia is running, setup
-enables them through IPC; otherwise it prints the enable commands. Resource
-Pressure Alert's enable ID is khughitt/resource-pressure-alert. Wali also needs
-`walictl` and its config link; Prism needs `prism`. See
+`./setup.sh --only noctalia-plugins`. This links Wali, Prism, Resource Pressure
+Alert and Familiar from their owning sibling repositories. If Noctalia is running,
+setup enables them through IPC; otherwise it prints the enable commands. Resource
+Pressure Alert's enable ID is khughitt/resource-pressure-alert and Familiar's is
+khughitt/familiar. Wali also needs `walictl` and its config link; Prism needs
+`prism`; Familiar's workspace pills need `familiar` on Noctalia's `PATH`. See
 [desktop themes](desktop-themes.md) for palette and context behavior.
+
+The bar's workspace switcher is Familiar's `khughitt/familiar:workspaces` widget,
+which marks workspaces whose agents need attention. Its coordinator,
+`familiar-niri watch`, runs as the `familiar-attention.service` user unit, linked
+by the systemd phase and started by Niri at session start; it restarts on failure
+and stops with the graphical session. Inspect it with
+`systemctl --user status familiar-attention` and
+`journalctl --user -u familiar-attention`. Familiar's desktop attention runbook
+covers its diagnosis, restarts and rollback.
 
 ## State and sync boundaries
 
@@ -113,6 +174,23 @@ setup. Convergence requires its separately approved rollout after retention;
 health reports prepared state and rejects enabled convergence without working
 retention. Health does not claim that indexes converged.
 
+The task-records publish, backup and pack timers are linked the same way and are
+enabled by hand on the host their units name. On that host, health fails when
+`records-pack.timer` is not enabled and active, its last run failed, the records
+repository holds more than 6,700 loose objects, or its `gc.pruneExpire` is not
+`never`. Set that before enabling the timer, as the Tasks guide describes under
+[packing the records repository](https://github.com/khughitt/tasks/blob/main/docs/records-sync.md#pack-the-records-repository).
+
+The base link manifest installs the registered ops checkout's `ops-policy` and
+`gh` wrapper in `~/.local/bin`. Keep that directory ahead of the real `gh` on
+PATH. The wrapper needs the real CLI's `gh auth token --no-refresh` for agent
+writes. The shared Git config uses Git 2.56 config-declared `pre-commit`,
+`pre-merge-commit`, `prepare-commit-msg`, `commit-msg` and `pre-push` hooks
+alongside each repository's own hooks. The kit uses Relay to identify agent sessions and Tasks and Lore to resolve their policy.
+Install the kit launchers and dependencies on each host before activating the
+shared Git config. In a fresh clone, use `git hook list` with each event to check
+the registrations and `command -v gh` to check which CLI is first on PATH.
+
 The app-config phase generates the host-local `~/.gitconfig-synced` include.
 It matches the physical synced root and registered linked worktrees, disabling
 implicit ref packing with `gc.packRefs=false` and
@@ -132,6 +210,16 @@ remain untouched. Another HOME or GIT_CONFIG_GLOBAL can bypass the include even
 when health passes. Retention detects observed packed state but retains a final
 race window; consult its owning project's synced Git state runbook for recovery.
 This is a host operation, including when only the source policy changed.
+
+Health warns when a Git `objects/maintenance.lock` in an immediate child
+repository of the synced root is over an hour old. It reports the local age
+and loose-object count. The lock can silently block automatic maintenance,
+and the peer host's state is unknown from this check. Leave the lock in place
+until you coordinate maintenance. Use a single writer to create a pack, verify
+that same pack on both hosts, prune the redundant loose objects separately,
+then decide whether to remove the lock. Deleting it can resume automatic
+packing and pruning before the peer has the pack.
+
 Capture sudoers installation is separate: see [capture setup](capture-host-setup.md).
 Agent session routing is separate: see [host CPU budget](host-budget.md).
 

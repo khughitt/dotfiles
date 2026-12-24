@@ -6,9 +6,9 @@ function dty {
 }
 
 function up {
-  # detect Ubuntu and set compose file args
+  # use the deploy compose file when the project has one
   local compose_args=()
-  if [ -f /etc/lsb-release ] && grep -q Ubuntu /etc/lsb-release; then
+  if [ -f compose.deploy.yml ]; then
     compose_args=(-f compose.deploy.yml)
   fi
 
@@ -22,9 +22,9 @@ function up {
 }
 
 function down {
-  # detect Ubuntu and set compose file args
+  # use the deploy compose file when the project has one
   local compose_args=()
-  if [ -f /etc/lsb-release ] && grep -q Ubuntu /etc/lsb-release; then
+  if [ -f compose.deploy.yml ]; then
     compose_args=(-f compose.deploy.yml)
   fi
 
@@ -48,6 +48,27 @@ function _fdab_review {
 
 function fdabc  { _fdab_review codex "$@"; }
 function fdabcc { _fdab_review claude "$@"; }
+
+# task attachment -> fzf -> glow
+function tdoc {
+  local id="$1" task_json target file
+  if [[ -z "$id" ]]; then
+    print -u2 'usage: tdoc <task-id>'
+    return 2
+  fi
+
+  task_json=$(tasks show "$id" --json) || return
+  if [[ $(jq '.files // [] | length' <<<"$task_json") -eq 0 ]]; then
+    print -u2 "tdoc: $id has no attachments"
+    return 1
+  fi
+
+  target=$(jq -r '.files[].name' <<<"$task_json" | fzf -1 --exact) || return
+  file=$(jq -r --arg name "$target" '.files[] | select(.name == $name) | .path' <<<"$task_json")
+
+  echo "opening $file.."
+  glow "$file"
+}
 
 # fzf confs
 function C {

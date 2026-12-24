@@ -8,10 +8,17 @@ paths: Git replaces an index by lock-file rename, so marking it once is not
 enough. Post-write hooks race the sync client, wrappers miss other Git callers,
 and conflict cleanup cannot prevent corruption.
 
-The `dropbox-ignore` setup phase appends these rules to
-`~/d/rules.dropboxignore`, preserving existing rules and adding nothing on a
-repeat run when its block is already last. A host without a configured Dropbox
-client (`~/.dropbox`) skips the phase:
+The `dropbox-ignore` setup phase appends the native rules declared in
+`lib/dotfiles-setup-data.bash` to `~/d/rules.dropboxignore`. It keeps existing
+rules, appends only the lines the file lacks as one block, and adds nothing on
+a repeat run. A host without a configured Dropbox client (`~/.dropbox`) skips
+the phase. Every declared rule starts with `**/`, so it holds wherever a
+checkout sits in the tree: a root-anchored rule names a checkout's place and
+stops matching when the checkout moves. The setup data also lists retired
+root-anchored rules that earlier setups and the manual migration wrote; when a
+host's file holds one, setup rewrites the file in place without them, keeping
+every other line, in the same write that appends their replacements. The Git
+rules are:
 
 ```text
 **/.git/index*
@@ -22,9 +29,22 @@ client (`~/.dropbox`) skips the phase:
 These cover the main index, locks, conflict copies, split indexes and temporary
 partial-commit indexes directly under `.git`. Objects, refs, working files and
 other Git metadata keep syncing. Do not use `**/.git/**/index*`: it also matches
-refs such as `.git/refs/heads/index-feature`. Submodule indexes need exact paths
-added during migration. Worktree admin directories remain managed by
-`work-link`; they are already local.
+refs such as `.git/refs/heads/index-feature`. Worktree admin directories remain
+managed by `work-link`; they are already local.
+
+Submodule indexes live in each module's admin directory under `.git/modules`.
+The setup data declares three rules per module name, for example:
+
+```text
+**/.git/modules/vendor/superpowers/index*
+**/.git/modules/vendor/superpowers/sharedindex*
+**/.git/modules/vendor/superpowers/next-index-*
+```
+
+The module name, not the project's path, anchors them, so they survive a move
+and cover the same module name in any checkout. Never put `**` between a
+module's admin path and its index basename: that could hide its refs too. Adding
+a submodule means adding its three rules to the setup data.
 
 [Dropbox's rules](https://help.dropbox.com/sync/how-to-prevent-files-from-syncing)
 are per-device and apply only to newly created files. The rules file itself
@@ -32,6 +52,37 @@ does not sync. Every host must run setup. Verify that new indexes and atomic rep
 control still syncs, and staged content survives before accepting each host's
 migration. Earlier client-specific observations are not a guarantee of current
 client behavior.
+
+## Disposable directories
+
+The same phase adds directory rules for disposable trees: `node_modules`,
+`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.uv-cache` and
+`.snakemake`, each written as `**/<name>/`. A new matching directory stays local
+from creation, instead of uploading until the `dropbox-ignore-flux` timer marks
+it and then disappearing from the server and the other host.
+
+A rule matches more than directories. In the current Linux client, a rule ending
+in `/` also ignores a symlink or a regular file of that name, and matching is
+case-insensitive. A rule added for a directory that already syncs splits it:
+items already there keep syncing and new items stay local. Therefore:
+
+- `.venv` and `.worktrees` have no rule. work-link's relative links must reach
+  the other host.
+- Generic names (`build`, `dist`, `.svelte-kit`) have no rule. They can hold
+  tracked content, so the timer marks them only after its Git checks pass.
+- A project-scoped rule such as `**/<project>/.envs/` is added only after the
+  existing synced tree has been migrated. That migration follows the same
+  two-host procedure as the checkouts below. It names the project's directory
+  name, never its place in the tree.
+
+The timer still marks matching directories that existed before the rules
+reached a host.
+
+One project-scoped rule is declared: `**/obs/.cache/`, the decoders that `obs`
+extracts from local Git objects. Each host builds its own copy with
+`just setup` in that checkout. A cache that is cheap to rebuild needs no
+two-host pause: delete the synced tree, wait until the other host has removed
+it, apply the rule on both hosts, then rebuild.
 
 ## Existing checkouts
 
@@ -47,19 +98,9 @@ leaving the previously synced index in circulation.
    checksum and `git --no-optional-locks status --porcelain` per checkout. Keep
    conflict copies too: they can contain a different staged snapshot. Refuse
    migration while an index lock exists or a Git writer is active.
-3. Inventory submodule admin directories under `.git/modules` on each host.
-   Add three root-relative rules per exact admin path to that host's rules file,
-   ending in `/index*`, `/sharedindex*` and `/next-index-*`. For example:
-
-   ```text
-   /lore/.git/modules/vendor/superpowers/index*
-   /lore/.git/modules/vendor/superpowers/sharedindex*
-   /lore/.git/modules/vendor/superpowers/next-index-*
-   ```
-
-   Repeat this inventory when adding a submodule: setup's defaults cover ordinary
-   `.git` roots only. Never put `**` between a module's admin path and its index
-   basename: that could hide its refs too.
+3. Inventory submodule admin directories under `.git/modules` on each host and
+   check that the setup data declares rules for each module name (see above).
+   Repeat this inventory when adding a submodule.
 4. On each host, run:
 
    ```sh

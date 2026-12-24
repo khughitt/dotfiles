@@ -14,9 +14,9 @@ validators and readers together.
 Noctalia v5 renders [templates.toml](../noctalia/templates.toml) on palette changes.
 Built-in entries cover GTK3/4, Qt, niri, Ghostty, kitty and btop; community entries
 cover zathura, bat and yazi. User templates cover fzf, fastfetch, Glow, Neovim,
-Claude, Codex, lsd, ohai and Prism. The registry names each source and output;
-external ohai/Prism inputs remain owned by those projects. Setup links generated
-output out to per-host state rather than committing it.
+Claude, Codex, lsd and Prism. The registry names each source and output;
+Prism still owns its external input, linked by setup from the registered
+checkout. Generated output lives in per-host state.
 
 The Neovim template writes a candidate JSON palette and invokes the promoter.
 The base defaults to `~/.cache/noctalia`; `NOCTALIA_GLASS_DIR` overrides that
@@ -35,37 +35,50 @@ The Noctalia wallpaper hook passes `NOCTALIA_WALLPAPER_PATH` to
 empty overlay; tuned ones restore their delta. Panel edits enter scratch and are
 folded into the departing wallpaper's delta. Repeated connector notifications are
 idempotent. Noctalia's timed automation is off; `wali-rotate.timer` runs
-`walictl next`. Wali, Prism and Resource Pressure Alert own their v5 plugin code;
-the older copied v4 plugin material is not the installed v5 implementation.
+`walictl next`. Wali, Prism and Resource Pressure Alert own their v5 plugin code.
 
 ## Palette data model
 
-The root is a JSON object. These required keys are strings in `#RRGGBB` form:
+The root is a JSON object. The keys below are required strings in `#RRGGBB` form and
+carry the Material role of the same name. OpenCode's full mapping is `OPENCODE_MAP` in
+the promoter; Neovim's is [derive.lua](../nvim/lua/user/noctalia/derive.lua), where the
+`material` mood uses the secondary and tertiary roles and every other mood derives
+those accents from `primary`.
 
-```text
-primary primary_fixed_dim on_primary secondary secondary_fixed_dim
-tertiary tertiary_fixed_dim error error_container surface on_surface
-on_surface_variant on_background outline outline_variant surface_variant
-```
+| Key | Colors |
+| --- | --- |
+| `primary` | main accent: Neovim's blue; OpenCode's active borders, links and functions |
+| `primary_fixed_dim` | softer primary: Neovim types and special symbols; OpenCode info text, numbers and strong text |
+| `on_primary` | text on an OpenCode list selection |
+| `secondary`, `secondary_fixed_dim` | second accent and its softer form: OpenCode types and link text; strings, success and added lines. Neovim green and teal in the `material` mood |
+| `tertiary`, `tertiary_fixed_dim` | third accent and its softer form: OpenCode headings and keywords; warnings, operators and emphasis. Neovim orange and magenta, yellow and purple in the `material` mood |
+| `error` | Neovim's red; OpenCode errors, removed lines and variables |
+| `error_container` | Neovim error diagnostics, and the red blended into deleted diff lines |
+| `surface` | the background Neovim blends its tints against, and barbar's current tab; `glass.float` must differ from it |
+| `on_surface` | body text |
+| `on_surface_variant` | secondary text: Neovim's statusline and sidebar; OpenCode muted text, punctuation and diff context |
+| `outline` | comments; OpenCode borders, line numbers and block quotes. `glass.raised` must differ from it |
+| `outline_variant` | fainter than outline: Neovim quickfix line numbers and, dimmed, inactive tab text; OpenCode subtle borders and rules. The template also gives it to `glass.raised` |
+| `on_background`, `surface_variant` | required, but no current reader paints them |
 
 The required `glass` object holds the following colors. Color comparisons are
 case-insensitive. The seven registered tones must be pairwise distinct; duplication would give
 different surfaces the same compositor treatment. Additional specific collisions
 are forbidden as listed below.
 
-| Field | Constraint | Opacity |
-| --- | --- | ---: |
-| chrome | hex color; registered | 0.35 |
-| cursorline | hex color; registered | 0.30 |
-| tab_off | hex color; registered | 0.30 |
-| raised | hex color; registered; differs from outline | 0.40 |
-| diff_added | fixed `#022800` | 0.55 |
-| diff_removed | fixed `#3d0100` | 0.55 |
-| selection | hex color; registered | 0.55 |
-| tab_on | equals chrome | alias |
-| tab_fill | equals tab_off | alias |
-| selection_fg | hex color for selected foreground | opaque foreground |
-| float | hex color; not a registered tone or root surface | opaque background |
+| Field | Colors | Constraint | Opacity |
+| --- | --- | --- | ---: |
+| chrome | Neovim statusline and sidebars, and in barbar's tab bar the visible tabs other than the current one and the tab-page counter; OpenCode's main background | hex color; registered | 0.35 |
+| cursorline | Neovim cursor line and lualine's mode badge and, blended toward surface, barbar's inactive tabs and empty bar; OpenCode elements such as the input | hex color; registered | 0.30 |
+| tab_off | Neovim color column; OpenCode panels | hex color; registered | 0.30 |
+| raised | surfaces above chrome: lualine's second section, folds and the scrollbar; OpenCode menus. Also Neovim line numbers, as text | hex color; registered; differs from outline | 0.40 |
+| diff_added | background of added lines in Claude, Codex and OpenCode | fixed `#022800` | 0.55 |
+| diff_removed | background of removed lines in the same programs | fixed `#3d0100` | 0.55 |
+| selection | kitty's selection background, and the selection Claude paints itself | hex color; registered | 0.55 |
+| tab_on | checked alias that colors nothing on its own; barbar's current tab uses surface | equals chrome | alias |
+| tab_fill | checked alias that colors nothing on its own; barbar's empty bar uses cursorline | equals tab_off | alias |
+| selection_fg | kitty's selected text | hex color for selected foreground | opaque foreground |
+| float | Neovim floating windows, their borders and popup menus, kept solid | hex color; not a registered tone or root surface | opaque background |
 
 Opacity is emitted on kitty transparent-background entries, not embedded in the
 input color strings.

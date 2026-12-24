@@ -29,6 +29,7 @@ HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
 WALI_ROOT="$(dotfiles_project_root wali)"
 PRISM_ROOT="$(dotfiles_project_root prism)"
 RESOURCE_ALERT_ROOT="$(dotfiles_project_root pressure)"
+FAMILIAR_ROOT="$(dotfiles_project_root fam)"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -159,6 +160,41 @@ gated_timer_ready() {
         systemctl --user is-enabled "${name}.timer" >/dev/null 2>&1 &&
         systemctl --user is-active --quiet "${name}.timer" &&
         ! systemctl --user is-failed --quiet "${name}.service"
+}
+
+# The records packing job, on the one host its unit names. The loose count is what
+# shows an overdue job, whichever way its timer stopped; Git's own packing threshold
+# is 6700, about three hours of the busiest writing.
+check_records_pack() {
+    local unit="${DOTS_HOME}/systemd/user/records-pack.service" limit=6700 repo count loose expire
+    [[ "$(hostname)" == "$(sed -n 's/^ConditionHost=//p' "$unit")" ]] || return 0
+    if systemctl --user is-enabled records-pack.timer >/dev/null 2>&1 &&
+        systemctl --user is-active --quiet records-pack.timer; then
+        pass "systemd user timer is enabled and active: records-pack.timer"
+    else
+        fail "records-pack.timer is not enabled and active; see systemctl --user status records-pack.timer"
+    fi
+    if systemctl --user is-failed --quiet records-pack.service; then
+        fail "records-pack.service failed; see journalctl --user -u records-pack.service"
+    fi
+    repo="$(sed -n 's/^WorkingDirectory=//p' "$unit")"
+    expire="$(git -C "$repo" config --get gc.pruneExpire)" || expire=unset
+    if [[ "$expire" == never ]]; then
+        pass "records repository keeps unreachable objects"
+    else
+        fail "records repository lets Git expire packed unreachable objects (gc.pruneExpire: ${expire}); run git -C ${repo} config gc.pruneExpire never"
+    fi
+    # Git warns and still exits 0 when it cannot read part of the object store.
+    if ! count="$(git -C "$repo" count-objects 2>&1)" || [[ ! "$count" =~ ^[0-9]+\ objects ]]; then
+        fail "records loose objects could not be counted: ${count}"
+        return 0
+    fi
+    loose="${count%% *}"
+    if ((loose > limit)); then
+        fail "records packing is overdue: ${loose} loose objects, limit ${limit}; see journalctl --user -u records-pack.service"
+    else
+        pass "records loose objects: ${loose}, limit ${limit}"
+    fi
 }
 
 check_link_target() {
@@ -390,6 +426,13 @@ if packing_status=$(python3 "${DOTS_HOME}/lib/git-packing-policy.py" check "$HOM
 else
     fail "Git packing policy: ${packing_status}"
 fi
+if maintenance_status=$(python3 "${DOTS_HOME}/lib/git-packing-policy.py" stale-locks "$HOME" 2>&1); then
+    while IFS= read -r maintenance_warning; do
+        [[ -z "$maintenance_warning" ]] || warn "$maintenance_warning"
+    done <<< "$maintenance_status"
+else
+    warn "Git maintenance lock scan: ${maintenance_status}"
+fi
 
 opencode_local="${XDG_CONFIG_HOME}/opencode.local"
 if [[ -d "$opencode_local" && ! -L "$opencode_local" ]]; then
@@ -415,8 +458,10 @@ if [[ "$(uname)" != "Darwin" ]]; then
         "${PRISM_ROOT}/integrations/noctalia-plugin"
     check_link "${noctalia_plugin_dir}/resource-pressure-alert" \
         "${RESOURCE_ALERT_ROOT}"
+    check_link "${noctalia_plugin_dir}/familiar" \
+        "${FAMILIAR_ROOT}/integrations/noctalia-plugin"
 
-    for plugin_name in wali-panel prism resource-pressure-alert; do
+    for plugin_name in wali-panel prism resource-pressure-alert familiar; do
         if [[ -f "${noctalia_plugin_dir}/${plugin_name}/plugin.toml" && \
               ! -e "${noctalia_plugin_dir}/${plugin_name}/manifest.json" ]]; then
             pass "Noctalia v5 plugin manifest: ${plugin_name}"
@@ -428,7 +473,7 @@ if [[ "$(uname)" != "Darwin" ]]; then
     if [[ "$SKIP_NOCTALIA_IPC" == "true" ]]; then
         pass "live Noctalia plugin check explicitly skipped"
     elif plugins=$(noctalia msg plugins list 2>&1); then
-        for plugin_name in wali-panel prism resource-pressure-alert; do
+        for plugin_name in wali-panel prism resource-pressure-alert familiar; do
             if printf '%s\n' "$plugins" | rg -q "^khughitt/${plugin_name} .* enabled( |$)"; then
                 pass "Noctalia plugin enabled: khughitt/${plugin_name}"
             else
@@ -485,7 +530,7 @@ print("noctalia" if tracked else ("conflict" if merged else "timer"))
     fi
 
     if templates=$(noctalia theme --list-templates 2>&1); then
-        for template_id in glow nvim claude codex lsd fzf fastfetch ohai; do
+        for template_id in glow nvim claude codex lsd fzf fastfetch; do
             if printf '%s\n' "$templates" | rg -q "^[[:space:]]+${template_id}[[:space:]]+user([[:space:]]|$)"; then
                 pass "Noctalia user template: $template_id"
             else
@@ -569,6 +614,7 @@ if [[ "$(uname)" != "Darwin" ]]; then
                 fail "git-index-health.timer is enabled without ready retention; see systemctl --user status git-index-retention.timer"
             fi
             unset retention_link_failures convergence_link_failures
+            check_records_pack
         else
             warn "systemctl is not available"
         fi
@@ -619,23 +665,28 @@ else
 fi
 unset hostkit_cfg_json hostkit_scan_root
 
-if [[ -f "${DOTS_HOME}/hosts/$(hostname)/budget.toml" || -L "${XDG_CONFIG_HOME}/hostkit/budget.toml" ]]; then
-    check_link "${XDG_CONFIG_HOME}/hostkit/budget.toml" "${DOTS_HOME}/hosts/$(hostname)/budget.toml"
-fi
+# The policies setup's hostkit-policy phase links: governor.toml for the job governor,
+# and budget.toml for the host-budget it replaces.
+for hostkit_policy in governor.toml budget.toml; do
+    if [[ -f "${DOTS_HOME}/hosts/$(hostname)/${hostkit_policy}" || -L "${XDG_CONFIG_HOME}/hostkit/${hostkit_policy}" ]]; then
+        check_link "${XDG_CONFIG_HOME}/hostkit/${hostkit_policy}" "${DOTS_HOME}/hosts/$(hostname)/${hostkit_policy}"
+    fi
+done
+unset hostkit_policy
 
 if ! command -v host-budget >/dev/null 2>&1; then
     fail "host-budget is not on PATH"
 else
-    if [[ -f "${XDG_CONFIG_HOME}/hostkit/budget.toml" || -L "${XDG_CONFIG_HOME}/hostkit/budget.toml" ]]; then
-        if host-budget show --interval 0 >/dev/null 2>&1; then
+    if [[ -f "${XDG_CONFIG_HOME}/hostkit/governor.toml" || -L "${XDG_CONFIG_HOME}/hostkit/governor.toml" ]]; then
+        if host-budget show >/dev/null 2>&1; then
             pass "host-budget show"
         else
             fail "host-budget show failed"
         fi
     fi
-    for policy in "${DOTS_HOME}"/hosts/*/budget.toml; do
+    for policy in "${DOTS_HOME}"/hosts/*/governor.toml; do
         [[ -f "$policy" ]] || continue
-        if host-budget show --interval 0 --policy "$policy" >/dev/null 2>&1; then
+        if host-budget check --policy "$policy" >/dev/null 2>&1; then
             pass "host-budget policy: ${policy}"
         else
             fail "host-budget policy invalid: ${policy}"

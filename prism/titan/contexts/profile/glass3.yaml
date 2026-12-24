@@ -44,13 +44,9 @@ terminal.background.opacity.inactive: 0
 terminal.apps:
   - kitty
   - com.mitchellh.ghostty
-glass.inactive.aurora: 0.01
-glass.inactive.auroraDriftHz: 4
-glass.aurora: 0
 glass.inactive.iridescence: 0.87
 glass.iridescence: 0
 glass.bypass.iridescence: false
-glass.bypass.aurora: true
 glass.inactive.saturation: 0.45
 _wallpapers:
   4702efa8:

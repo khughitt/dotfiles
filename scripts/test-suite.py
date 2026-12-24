@@ -18,6 +18,10 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 ZSH = [
     "task_json_search",
+    "task_list_closed",
+    "tdoc",
+    "config_contracts",
+    "noctalia_config",
     "dropbox_ignore_flux",
     "history",
     "icat_completion",
@@ -27,7 +31,9 @@ ZSH = [
     "dotfiles_check",
     "layout_check",
     "justfile",
-    "console_keymap"
+    "console_keymap",
+    "tmux_copy_output",
+    "zshrc_mamba"
 ]
 ENVIRONMENT = [
     "PATH",

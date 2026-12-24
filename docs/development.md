@@ -3,6 +3,21 @@
 Type: guide; document types 1.
 
 This guide covers isolated development, test policy and documentation maintenance.
+
+On a host enrolled in single-authority records routing, the shell launchers and
+the managed `git` executable check the effective workspace with Ops policy
+before starting a harness or invoking commit-producing Git commands. The global
+`prepare-commit-msg` and `pre-commit` guards run alongside each repository's own
+hooks. Enroll only after the Tasks and Ops policy commands on PATH, the managed
+Git path, and the host-local descriptor have been verified together.
+
+For the enrolled client, stage `bin/git` as the managed `git` and
+`bin/tasks-records-route` as `tasks` ahead of the reviewed executable in
+`~/.cargo/bin`. The existing test wrappers receive a failure even if that
+executable disappears. Include both launchers' PATH positions, executable
+identities and rollback preimages in the deployment check. Install them only
+as part of the authorized records cutover. The authority uses its normal Git
+executable and Tasks fences the retired records roots.
 [Host setup](setup.md) covers installation; [desktop themes](desktop-themes.md)
 covers the palette contract. Development commands do not authorize live setup.
 
@@ -25,8 +40,9 @@ just check-hygiene
 
 `just test-one <runner> <args...>` accepts `pytest`, `zsh` and `nvim`, forwarding
 arguments intact through [scripts/test-one](../scripts/test-one). Use the runner and
-case that exercise the changed behavior. The setup/health integration script also
-accepts explicit test function names; no names retains its complete case set. Prose-only edits need no invented tests.
+case that exercise the changed behavior. The setup/health, config-contract and
+Noctalia-config Zsh suites also accept explicit test function names; no names retains
+each script's complete case set. Prose-only edits need no invented tests.
 For bootstrap, installed hooks, Noctalia or host interaction changes, also choose
 an explicit affected integration check before live use. Run worktree code by its
 own path; never repoint a shared launcher to test it.
@@ -39,15 +55,18 @@ syntax, links/modelines, promoted-glass consistency, generated guide regions and
 private task-record checks. Known failures still need an explicit disposition.
 
 Deliberate broad checks are `just test-full`, `TT_FORCE=1 just test-portable`, and
-`TT_FORCE=1 just check`. The full test route retains Python discovery and eleven
-Zsh scripts, including nested Neovim. Supplementary Noctalia checks are separate.
+`TT_FORCE=1 just check`. The full test route runs Python discovery and the Zsh
+scripts listed in `scripts/test-suite.py`, including nested Neovim. Supplementary
+Noctalia checks are separate.
 `gate` composes check/test; `verify` additionally checks actual host health. A
 policy skip establishes neither a passing suite nor a healthy host.
 
 ## Public clone and CI
 
-A standalone clone can use `just ci-hygiene` without private records or live
-promoted state. This is a narrower source check than local hygiene. It does not
+A standalone clone can use `just ci-hygiene`, which is local hygiene without the
+private task-record check. The recipe does not turn off the glass check: that passes
+when no palette has been promoted, as on a fresh CI runner, and inspects the promoted
+one when the host has it. Passing does not
 establish installed links, active services, GPU behavior or host health.
 
 The Ubuntu 26.04 workflow installs ordinary command-line packages and three
@@ -76,9 +95,10 @@ stays empty because portable CI does not cover the full suite. The push hook
 warns when local policy skips a suite with no declared remote coverage. Hosted
 broad requests require `TT_FORCE=1`, including nested requests.
 
-The pre-commit hook classifies every staged path against `docs_paths`; a mixed
-change or classification failure takes the normal route. A docs-only commit uses
-the docs gate. These are recorded through the same test front door.
+The pre-commit hook can send a commit whose staged paths all match `docs_paths` to a
+docs gate. This checkout leaves `docs_paths` empty, because tests read configuration
+and documentation, so every commit takes the normal hook route. Both routes are
+recorded through the same test front door.
 
 The hygiene gate runs the vendored `tools/ops-check` first (guide references,
 conflicted copies, root sources, machine layout, adopted copies); its exceptions

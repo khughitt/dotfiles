@@ -1,0 +1,11 @@
+[Unit]
+Description=Pack the task records repository hourly
+ConditionHost=titan
+
+[Timer]
+OnCalendar=*-*-* *:20:00
+Persistent=true
+Unit=records-pack.service
+
+[Install]
+WantedBy=timers.target

@@ -1,5 +1,6 @@
 """Exercise interactive shell routing with harmless stand-ins for the launchers."""
 
+import configparser
 import json
 import os
 import pty
@@ -34,7 +35,7 @@ def shell(tmp_path):
 import json, os, sys
 print(json.dumps(dict(tool={tool!r}, argv=sys.argv[1:], scoped=os.getenv("TEST_SCOPE"),
                       home=os.getenv("CLAUDE_CONFIG_DIR") or os.getenv("CODEX_HOME"),
-                      tty=os.isatty(0))))
+                      tty=os.isatty(0), tinted=os.getenv("TEST_TINT"))))
 sys.exit(7)
 """)
         stub.chmod(0o755)
@@ -42,24 +43,29 @@ sys.exit(7)
     budget.write_text('#!/bin/sh\n[ "$1" = session ] && [ "$2" = -- ] || exit 9\n'
                       'shift 2\nexport TEST_SCOPE=1\nexec "$@"\n')
     budget.chmod(0o755)
+    tint = bin_dir / "tint"
+    tint.write_text('#!/bin/sh\n[ "$1" = -- ] || exit 9\nshift\nexport TEST_TINT=1\nexec "$@"\n')
+    tint.chmod(0o755)
 
-    def run(command, *args, setting="1", stdin=None):
+    def run(command, *args, setting="1", stdin=None, stdout=None, extra_env=None):
         env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin",
                "XDG_CONFIG_HOME": str(home / ".config"), "ZDOTDIR": str(home),
-               "HOSTKIT_AGENT_SESSIONS": setting}
+               "HOSTKIT_AGENT_SESSIONS": setting, **(extra_env or {})}
         return subprocess.run(
             ["zsh", "-f", "-c",
              '[[ ! -e "$1" ]] || source "$1"; source "$2"; source "$3"; eval "$4"',
              "zsh", str(ROOT / "shell/functions.d/agents.zsh"),
              str(ROOT / "shell/aliases.d/dev.zsh"), str(aliases), shlex.join((command, *args))],
-            env=env, cwd=home, stdin=stdin, capture_output=True, text=True, timeout=15)
+            env=env, cwd=home, stdin=stdin, text=True, timeout=15,
+            **(dict(stdout=stdout, stderr=subprocess.PIPE) if stdout is not None
+               else dict(capture_output=True)))
 
     return run, home, budget
 
 
 @pytest.mark.parametrize(("name", "tool"), [
     *[(name, name) for name in TOOLS],
-    ("cl", "claude"), ("clr", "claude"), ("clp", "claude"),
+    ("cl", "claude"), ("clr", "claude"),
     ("co", "codex"), ("cor", "codex"), ("ay", "agy"), ("cr", "crush"),
     ("clw", "claude"), ("cow", "codex"), ("cowo", "codex"), ("cowor", "codex"),
 ])
@@ -70,6 +76,7 @@ def test_agent_routes_preserve_arguments_and_homes(shell, name, tool):
     data = json.loads(result.stdout)
     assert data["tool"] == tool
     assert data["scoped"] == "1"
+    assert data["tinted"] is None
     assert data["argv"][-2:] == ["${HOME}", "a b"]
     if tool == "codex":
         assert data["argv"].count("--no-daemon") == 1
@@ -79,6 +86,27 @@ def test_agent_routes_preserve_arguments_and_homes(shell, name, tool):
         assert data["home"] == str(home / ".codex-work")
     if name == "cowor":
         assert "resume" in data["argv"]
+
+
+def test_clp_passes_the_science_plugin_directory(shell, tmp_path):
+    plugins = tmp_path / "science plugins"
+    plugins.mkdir()
+    result = shell[0]("clp", "${HOME}", "a b",
+                      extra_env={"CLAUDE_SCIENCE_PLUGIN_DIR": str(plugins)})
+    assert result.returncode == 7, result.stderr
+    data = json.loads(result.stdout)
+    assert data["tool"] == "claude"
+    assert data["scoped"] == "1"
+    assert data["argv"][-4:] == ["--plugin-dir", str(plugins), "${HOME}", "a b"]
+
+
+@pytest.mark.parametrize("value", [None, "", "/nonexistent/science-plugins"])
+def test_clp_refuses_without_a_plugin_directory(shell, value):
+    extra = {} if value is None else {"CLAUDE_SCIENCE_PLUGIN_DIR": value}
+    result = shell[0]("clp", "a b", extra_env=extra)
+    assert result.returncode == 1
+    assert "set CLAUDE_SCIENCE_PLUGIN_DIR" in result.stderr
+    assert result.stdout == ""
 
 
 def test_codex_literal_no_daemon_after_delimiter_is_preserved(shell):
@@ -93,6 +121,24 @@ def test_disabled_route_preserves_native_codex_defaults(shell):
     data = json.loads(result.stdout)
     assert data["argv"] == ["exec"]
     assert data["scoped"] is None
+
+
+def test_enrolled_agent_checks_workspace_before_budget_or_launch(shell):
+    run, home, budget = shell
+    directory = home / ".config/tasks"
+    directory.mkdir(parents=True)
+    (directory / "records-route.enrolled").write_text("1\n")
+    helper = budget.with_name("ops-policy")
+    helper.write_text(
+        '#!/bin/sh\n[ "$1" = route-session ] && [ "$3" = codex ] || exit 9\n'
+        '[ "$4" = -C ] && [ "$5" = "moved checkout" ] || exit 10\n'
+        'echo "Records are on Titan. Start the project session there." >&2\nexit 1\n'
+    )
+    helper.chmod(0o755)
+    result = run("codex", "-C", "moved checkout", setting="0")
+    assert result.returncode == 1
+    assert "Records are on Titan" in result.stderr
+    assert not result.stdout
 
 
 def test_enabled_failure_and_invalid_setting_never_launch_native(shell):
@@ -139,13 +185,111 @@ def test_titan_drift_compares_the_unit_policy_and_opt_in(tmp_path):
     argv = [drift, str(host), "--host", "titan", "--root", str(tmp_path / "installed")]
     check = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=15)
     assert check.returncode == 0, check.stderr + check.stdout
-    assert check.stdout.count("ok ") == 3
-    policy = tomllib.loads((host / "budget.toml").read_text())["scope"]
-    assert policy["slice"] == "agents.slice" and policy["require_quota"] is True
-    assert policy["nice"] == 10
+    assert check.stdout.count("ok ") == len(manifest["file"]) + len(manifest["block"])
+    policy = tomllib.loads((host / "governor.toml").read_text())
+    assert policy["slices"]["burst"] == "agents.slice"
+    assert policy["scope"]["nice"] == 10
     unit = host / "systemd/user/agents.slice"
     installed = tmp_path / "installed" / env["HOME"].lstrip("/") / ".config/systemd/user/agents.slice"
-    installed.write_text(unit.read_text().replace("CPUQuota=2400%\n", ""))
+    installed.write_text(unit.read_text().replace("CPUQuota=1600%\n", ""))
     check = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=15)
     assert check.returncode == 1
     assert "drift" in check.stdout and "agents.slice" in check.stdout
+
+
+def unit_file(name):
+    """A titan user unit's settings by section, as systemd reads them: keys keep their case."""
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str
+    parser.read_string((ROOT / "hosts/titan/systemd/user" / name).read_text())
+    return parser
+
+
+def test_titan_governor_policy_names_unit_and_both_slices_and_enforces():
+    units = ROOT / "hosts/titan/systemd/user"
+    policy = tomllib.loads((ROOT / "hosts/titan/governor.toml").read_text())
+    assert policy["governor"] is True
+    assert policy["enforce"] is True
+    assert policy["unit"] == "host-governor.service"
+    assert policy["slices"] == {"burst": "agents.slice", "steady": "jobs.slice"}
+    assert policy["scope"]["nice"] == 10
+    assert (units / policy["unit"]).is_file()
+    for name in policy["slices"].values():
+        # The governor reverts a slice to its unit file: the quota is set there, never in a drop-in.
+        assert unit_file(name)["Slice"]["CPUQuota"].endswith("%"), name
+        assert not (units / f"{name}.d").exists(), name
+    assert unit_file("jobs.slice")["Slice"]["CPUQuota"] == "800%"
+
+
+def test_titan_unit_files_read_16_and_8():
+    assert unit_file("agents.slice")["Slice"]["CPUQuota"] == "1600%"
+    assert unit_file("jobs.slice")["Slice"]["CPUQuota"] == "800%"
+
+
+def test_europa_uses_four_burst_workers_in_both_modes():
+    policy = tomllib.loads((ROOT / "hosts/europa/governor.toml").read_text())
+    assert policy["governor"] is False
+    assert {name: mode["burst"]["cpus"] for name, mode in policy["modes"].items()} == {
+        "day": 4, "night": 4,
+    }
+
+
+def test_governor_service_start_limit_is_in_the_unit_section():
+    unit = unit_file("host-governor.service")
+    # systemd reads the start limit in [Unit] only, and ignores it in [Service].
+    assert unit["Unit"]["StartLimitIntervalSec"] == "60"
+    assert unit["Unit"]["StartLimitBurst"] == "3"
+    assert not [key for key in unit["Service"] if key.startswith("StartLimit")]
+    assert dict(unit["Service"]) == {
+        "Type": "notify", "NotifyAccess": "main",
+        "ExecStart": "%h/.local/bin/host-governor",
+        "ExecStopPost": "%h/.local/bin/host-governor cleanup",
+        "WatchdogSec": "30", "Restart": "on-failure", "RestartSec": "5",
+        "Slice": "background.slice",
+    }
+    assert dict(unit["Install"]) == {"WantedBy": "default.target"}
+
+
+def run_on_terminal(shell, name, **kwargs):
+    """Run with stdin and stdout on one pseudo-terminal; the stub's JSON line."""
+    master, slave = pty.openpty()
+    try:
+        result = shell[0](name, "a b", stdin=slave, stdout=slave, **kwargs)
+        os.close(slave)
+        slave = None
+        out = b""
+        while True:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            out += chunk
+    finally:
+        if slave is not None:
+            os.close(slave)
+        os.close(master)
+    assert result.returncode == 7, result.stderr
+    return json.loads(out.decode().strip().splitlines()[-1])
+
+
+@pytest.mark.parametrize("setting", ["0", "1"])
+@pytest.mark.parametrize(("name", "tinted"), [
+    ("claude", True), ("codex", True), ("agy", True), ("cl", True), ("co", True),
+    ("ay", True), ("clw", True), ("cowor", True),
+    ("pi", False), ("opencode", False), ("crush", False),
+])
+def test_terminal_sessions_run_behind_tint(shell, name, tinted, setting):
+    data = run_on_terminal(shell, name, setting=setting)
+    assert data["tty"]
+    assert (data["tinted"] == "1") is tinted
+    assert data["scoped"] == ("1" if setting == "1" else None)
+    assert data["argv"][-1] == "a b"
+
+
+def test_terminal_session_without_tint_runs_plain(shell):
+    run, home, _ = shell
+    (home.parent / "bin" / "tint").unlink()
+    data = run_on_terminal(shell, "claude")
+    assert data["tool"] == "claude" and data["tinted"] is None and data["scoped"] == "1"

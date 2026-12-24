@@ -1,84 +1,137 @@
 #!/usr/bin/env zsh
 set -euo pipefail
-unset WORKTREE_SCAN_ROOT
 
 repo_root=${0:A:h:h}
-source "${0:A:h}/tmp_cleanup.zsh"
+source "${0:A:h}/suite/zsh_runner.zsh"
 # one source of truth for the generated-output list that setup.sh links and
 # dotfiles-health verifies; the tests assert against the same data
 source "${repo_root}/lib/dotfiles-setup-data.bash"
 
 real_hostkit_src="${HOSTKIT_SRC:-}"
-if [[ -z "$real_hostkit_src" || ! -d "$real_hostkit_src" ]]; then
-  if [[ -d "${HOME}/d/hostkit" ]]; then
-    real_hostkit_src="${HOME}/d/hostkit"
-  elif [[ -d "${repo_root:h}/hostkit" ]]; then
-    real_hostkit_src="${repo_root:h}/hostkit"
-  fi
+if [[ -z "$real_hostkit_src" ]] && (( $+commands[tasks] )); then
+  real_hostkit_src=$(tasks resolve hostkit --json | python3 -c '
+import json, sys
+result, = json.load(sys.stdin)["results"]
+if result["status"] == "resolved":
+    print(result["root"])
+')
 fi
 
-fail() {
-  print -u2 -- "FAIL: $*"
-  exit 1
+assert_isolated_git_repo() {
+  local repo="$1" label="$2"
+  shift 2
+  local expected="${repo:A}"
+  [[ "$("$@" git -C "$repo" rev-parse --show-toplevel)" == "$expected" ]] || \
+    fail "${label} git top-level escaped"
+  [[ "$("$@" git -C "$repo" rev-parse --absolute-git-dir)" == "${expected}/.git" ]] || \
+    fail "${label} git directory escaped"
+  [[ "$("$@" git -C "$repo" rev-parse --path-format=absolute --git-path index)" == "${expected}/.git/index" ]] || \
+    fail "${label} git index escaped"
 }
 
-make_tmpdir() {
-  mktemp -d "${TMPDIR:-/tmp}/dotfiles-setup.XXXXXX"
-}
-
-test_tmp_cleanup_is_centralized() {
-  local output exit_status
-
-  set +e
-  output=$(
-    rg -n '^[[:space:]]*trap([[:space:]]|$)' \
-      "${repo_root}/tests/setup_and_health.zsh" \
-      "${repo_root}/tests/dropbox_ignore_flux.zsh" 2>&1
-  )
-  exit_status=$?
-  set -e
-
-  if (( exit_status == 0 )); then
-    fail "test harnesses should not install traps:
-${output}"
-  fi
-  (( exit_status == 1 )) || fail "failed to scan test harness traps: ${output}"
-}
-
-test_tmp_cleanup_runs_only_at_process_exit() {
-  local tmp output exit_status
+test_fixture_git_guard_rejects_escaped_index() {
+  local tmp repo output exit_status
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
+  repo="${tmp}/fixture repo"
+  mkdir -p "$repo/.git/objects" "$repo/.git/refs"
+  print -r -- 'ref: refs/heads/main' > "$repo/.git/HEAD"
+
+  assert_isolated_git_repo "$repo" "probe fixture" \
+    env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
   set +e
   output=$(
-    zsh -fc '
-      set -euo pipefail
-      source "$1"
-
-      exercise_cleanup() {
-        local tmp="$1"
-        register_tmp_cleanup "$tmp"
-        [[ -d "$tmp" ]] || {
-          print -u2 -- "temporary directory removed during registration"
-          exit 91
-        }
-        print -- registered > "${tmp}/after-register"
-        exit 17
-      }
-
-      exercise_cleanup "$2"
-    ' zsh "${repo_root}/tests/tmp_cleanup.zsh" "$tmp" 2>&1
+    (
+      assert_isolated_git_repo "$repo" "probe fixture" \
+        env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        GIT_INDEX_FILE="${tmp}/escaped.index"
+    ) 2>&1
   )
   exit_status=$?
   set -e
 
-  [[ "$exit_status" -eq 17 ]] || \
-    fail "cleanup subprocess should preserve status 17, got ${exit_status}: ${output}"
-  [[ ! -e "$tmp" ]] || fail "cleanup subprocess should remove its registered directory"
-  [[ "$output" != *"parameter not set"* ]] || \
-    fail "cleanup subprocess referenced an expired local variable: ${output}"
-  [[ -z "$output" ]] || fail "cleanup subprocess wrote unexpected output: ${output}"
+  (( exit_status != 0 )) || fail "fixture git guard accepted escaped GIT_INDEX_FILE"
+  [[ "$output" == *"probe fixture git index escaped"* ]] || \
+    fail "unexpected escaped-index diagnostic: ${output}"
+}
+
+test_default_dispatch_covers_every_defined_test_function() {
+  local tmp output exit_status
+  local -a reply live_names
+  live_names=("${(@ok)functions[(I)test_*]}")
+  collect_default_test_cases "${repo_root}/tests/setup_and_health.zsh"
+  (( ${reply[(Ie)test_git_packing_health_warns_for_stale_maintenance_locks]} > 0 )) || \
+    fail "default dispatch omitted test_git_packing_health_warns_for_stale_maintenance_locks"
+  (( ${#reply} == ${#live_names} )) || \
+    fail "default dispatch count ${#reply} != live test_* count ${#live_names}"
+
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home"
+  cat > "${tmp}/synthetic.zsh" <<EOF
+#!/usr/bin/env zsh
+set -euo pipefail
+source "${repo_root}/tests/suite/zsh_runner.zsh"
+EOF
+  cat >> "${tmp}/synthetic.zsh" <<'EOF'
+test_alpha() { print -r -- "ran:alpha" >> "${SYNTH_LOG}"; }
+test_beta() { print -r -- "ran:beta" >> "${SYNTH_LOG}"; }
+if [[ "${SYNTH_DEFINE_UNLISTED:-0}" == 1 ]]; then
+  eval 'test_unlisted() { :; }'
+fi
+run_suite_cases "${0:A}" "synthetic suite" "$@"
+EOF
+  chmod +x "${tmp}/synthetic.zsh"
+  cp "${tmp}/synthetic.zsh" "${tmp}/duplicate.zsh"
+  sed -i '/^run_suite_cases /i test_alpha() { print -r -- "ran:dup" >> "${SYNTH_LOG}"; }' \
+    "${tmp}/duplicate.zsh"
+
+  local -a synth_env
+  synth_env=(PATH=/usr/bin:/bin HOME="${tmp}/home" USER=dotfiles-test)
+
+  output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/default.log" \
+    zsh "${tmp}/synthetic.zsh" 2>&1) || fail "synthetic default run failed: ${output}"
+  [[ "$(<"${tmp}/default.log")" == $'ran:alpha\nran:beta' ]] || \
+    fail "synthetic default run violated definition order: $(<"${tmp}/default.log")"
+  [[ "$output" == *"synthetic suite passed (2 cases)"* ]] || \
+    fail "synthetic default run summary mismatch: ${output}"
+
+  output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/single.log" \
+    zsh "${tmp}/synthetic.zsh" test_beta 2>&1) || fail "synthetic selected run failed: ${output}"
+  [[ "$(<"${tmp}/single.log")" == "ran:beta" ]] || \
+    fail "synthetic selected run ran wrong cases: $(<"${tmp}/single.log")"
+  [[ "$output" == *"synthetic suite passed (1 selected cases)"* ]] || \
+    fail "synthetic selected run summary mismatch: ${output}"
+
+  for bad in test_nonexistent fail; do
+    set +e
+    output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/bad.log" \
+      zsh "${tmp}/synthetic.zsh" "$bad" 2>&1)
+    exit_status=$?
+    set -e
+    (( exit_status != 0 )) || fail "synthetic runner accepted invalid case ${bad}"
+    [[ "$output" == *"unknown test case: ${bad}"* ]] || \
+      fail "unexpected diagnostic for ${bad}: ${output}"
+  done
+
+  set +e
+  output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/unlisted.log" SYNTH_DEFINE_UNLISTED=1 \
+    zsh "${tmp}/synthetic.zsh" 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "synthetic runner silently skipped dynamically defined test_unlisted"
+  [[ "$output" == *"defined test_* functions missing from default dispatch"*"test_unlisted"* ]] || \
+    fail "unexpected diagnostic for unlisted test: ${output}"
+
+  set +e
+  output=$(env -i "${synth_env[@]}" SYNTH_LOG="${tmp}/dup.log" \
+    zsh "${tmp}/duplicate.zsh" 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "synthetic runner silently accepted duplicate top-level test_alpha"
+  [[ "$output" == *"duplicate test_* function definitions in"*"test_alpha"* ]] || \
+    fail "unexpected diagnostic for duplicate test: ${output}"
 }
 
 install_test_stubs() {
@@ -109,7 +162,8 @@ fi
 if [[ $# -eq 3 && "$1" == msg && "$2" == plugins && "$3" == list ]]; then
   printf '%s\n' "${NOCTALIA_PLUGIN_LIST:-khughitt/wali-panel [local] 1.0.0 enabled requires walictl
 khughitt/prism [local] 1.0.0 enabled requires prism, qs
-khughitt/resource-pressure-alert [local] 1.0.0 enabled}"
+khughitt/resource-pressure-alert [local] 1.0.0 enabled
+khughitt/familiar [local] 0.1.0 enabled requires familiar}"
   exit "${NOCTALIA_PLUGIN_LIST_STATUS:-0}"
 fi
 if [[ $# -ge 2 && "$1" == config && "$2" == validate ]]; then
@@ -150,6 +204,7 @@ EOF
   if [[ ! -e "${tmp}/bin/host-budget" ]]; then
     cat > "${tmp}/bin/host-budget" <<'EOF'
 #!/usr/bin/env python3
+"""Stand-in for host-budget: `show` and `check` validate a governor policy."""
 import argparse
 import os
 import pathlib
@@ -158,58 +213,55 @@ import sys
 parser = argparse.ArgumentParser(prog="host-budget")
 sub = parser.add_subparsers(dest="subcmd")
 show = sub.add_parser("show")
-show.add_argument("--interval", type=float, default=1.0)
 show.add_argument("--policy", type=pathlib.Path)
 show.add_argument("--json", action="store_true")
+check = sub.add_parser("check")
+check.add_argument("--policy", type=pathlib.Path)
 
-args, _ = parser.parse_known_args()
-if args.subcmd == "show":
-    if args.policy is not None:
-        policy_path = args.policy
-    else:
-        config_home = os.environ.get("XDG_CONFIG_HOME")
-        if not config_home:
-            home = os.environ.get("HOME", "")
-            config_home = os.path.join(home, ".config")
-        policy_path = pathlib.Path(config_home) / "hostkit" / "budget.toml"
-
-    mod = None
-    cand = os.environ.get("REPO_HOSTKIT_BUDGET", "")
-    if cand and os.path.isfile(cand):
-        try:
-            src_dir = pathlib.Path(cand).resolve().parents[1] / "src"
-            sys.path.insert(0, str(src_dir))
-            from hostkit import budget as test_mod
-            if hasattr(test_mod, "load_policy"):
-                mod = test_mod
-        except Exception:
-            pass
-    if mod is not None:
-        try:
-            mod.load_policy(policy_path)
-        except Exception as err:
-            print(f"host-budget: {err}", file=sys.stderr)
-            sys.exit(2)
-    else:
-        try:
-            import tomllib
-            data = tomllib.loads(policy_path.read_text())
-            if not isinstance(data, dict):
-                raise ValueError("policy must be a table")
-            if not all(k in data for k in ("profiles", "audio", "scope")):
-                raise ValueError("missing top-level tables")
-            if not isinstance(data["profiles"], dict) or "default" not in data["profiles"]:
-                raise ValueError("profiles must be a table with default")
-            if not isinstance(data["audio"], dict):
-                raise ValueError("audio must be a table")
-            if not isinstance(data["scope"], dict):
-                raise ValueError("scope must be a table")
-        except Exception as err:
-            print(f"host-budget: {err}", file=sys.stderr)
-            sys.exit(2)
-    print("budget 16 (fan-out), profile default, host test")
+args, extra = parser.parse_known_args()
+if args.subcmd is None:
     sys.exit(0)
+if extra:
+    # As the command does: `show --interval` and every other unknown option is usage.
+    print(f"host-budget: unrecognized arguments: {' '.join(extra)}", file=sys.stderr)
+    sys.exit(2)
 
+policy_path = args.policy
+if policy_path is None:
+    config_home = os.environ.get("XDG_CONFIG_HOME")
+    if not config_home:
+        config_home = os.path.join(os.environ.get("HOME", ""), ".config")
+    policy_path = pathlib.Path(config_home) / "hostkit" / "governor.toml"
+
+# hostkit's own loader where the registered checkout has the governor; a check of
+# the required tables otherwise.
+load_policy = None
+cand = os.environ.get("REPO_HOSTKIT_BUDGET", "")
+if cand and os.path.isfile(cand):
+    try:
+        sys.path.insert(0, str(pathlib.Path(cand).resolve().parents[1] / "src"))
+        from hostkit.governor.policy import load_policy
+    except Exception:
+        pass
+try:
+    if load_policy is not None:
+        load_policy(policy_path)
+    else:
+        import tomllib
+        data = tomllib.loads(policy_path.read_text())
+        if isinstance(data.get("profiles"), dict):
+            raise ValueError("old budget policy")
+        for key in ("governor", "enforce"):
+            if not isinstance(data.get(key), bool):
+                raise ValueError(f"{key} must be a boolean")
+        for key in ("slices", "scope", "modes"):
+            if not (isinstance(data.get(key), dict) and data[key]):
+                raise ValueError(f"{key} must be a table")
+except Exception as err:
+    print(f"host-budget: {err}", file=sys.stderr)
+    sys.exit(1 if args.subcmd == "check" else 2)
+if args.subcmd == "show":
+    print("state: ungoverned (host test)")
 sys.exit(0)
 EOF
     chmod +x "${tmp}/bin/host-budget"
@@ -288,6 +340,15 @@ child_env() {
   done
 }
 
+run_fixture_command() {
+  local tmp="$1"
+  local -a reply
+  shift
+
+  child_env "$tmp"
+  env -i "${reply[@]}" "$@"
+}
+
 seed_external_checkouts() {
   local tmp="$1"
   local tasks_reg="${XDG_CONFIG_HOME_OVERRIDE:-${tmp}/config}/tasks/projects.toml"
@@ -298,6 +359,8 @@ seed_external_checkouts() {
     printf '#!/bin/sh\nexit 0\n' > "${tmp}/home/d/lookout/bin/lookout"
     chmod +x "${tmp}/home/d/lookout/bin/lookout"
   fi
+  mkdir -p "${tmp}/home/d/prism/integrations/niri"
+  touch "${tmp}/home/d/prism/integrations/niri/noctalia-palette.template"
   if [[ "${PRISM_PLUGIN_SOURCE_PRESENT:-true}" == true ]]; then
     mkdir -p "${tmp}/home/d/prism/integrations/noctalia-plugin" "${tmp}/home/d/prism/bin"
     touch "${tmp}/home/d/prism/integrations/noctalia-plugin/plugin.toml"
@@ -321,12 +384,21 @@ seed_external_checkouts() {
     mkdir -p "${tmp}/home/d/noctalia-resource-alert"
     touch "${tmp}/home/d/noctalia-resource-alert/plugin.toml"
   fi
+  if [[ "${FAMILIAR_PLUGIN_SOURCE_PRESENT:-true}" == true ]]; then
+    mkdir -p "${tmp}/home/d/familiar/integrations/noctalia-plugin"
+    touch "${tmp}/home/d/familiar/integrations/noctalia-plugin/plugin.toml"
+  fi
+  if [[ "${OHAI_SOURCE_PRESENT:-true}" == true ]]; then
+    mkdir -p "${tmp}/home/d/ohai/src"
+    touch "${tmp}/home/d/ohai/src/shell.qml"
+  fi
   if [[ "${OPS_SOURCE_PRESENT:-true}" == true ]]; then
     # the systemd phase links obs-index.service and obs-index.timer out of the
     # ops checkout, which a test HOME does not have
-    mkdir -p "${tmp}/home/d/ops/systemd/user"
+    mkdir -p "${tmp}/home/d/ops/systemd/user" "${tmp}/home/d/ops/bin"
     touch "${tmp}/home/d/ops/systemd/user/obs-index.service" \
       "${tmp}/home/d/ops/systemd/user/obs-index.timer"
+    touch "${tmp}/home/d/ops/bin/ops-policy" "${tmp}/home/d/ops/bin/gh"
   fi
   if [[ "${HOSTKIT_SOURCE_PRESENT:-true}" == true ]]; then
     mkdir -p "${tmp}/home/d/hostkit/bin" "${tmp}/home/d/hostkit/systemd/user"
@@ -342,7 +414,7 @@ seed_external_checkouts() {
     if [[ -n "$hostkit_src" && -d "$hostkit_src" ]]; then
       cp "${hostkit_src}/install.toml" "${tmp}/home/d/hostkit/install.toml"
       cp -R "${hostkit_src}/src" "${tmp}/home/d/hostkit/src"
-      for b in hostkit-config worktree hostkit-links work-link host-load host-drift git-index-retention git-index-health; do
+      for b in hostkit-config worktree hostkit-links work-link host-launch host-load host-drift host-governor git-index-retention git-index-health; do
         if [[ -f "${hostkit_src}/bin/${b}" ]]; then
           cp "${hostkit_src}/bin/${b}" "${tmp}/home/d/hostkit/bin/${b}"
           chmod +x "${tmp}/home/d/hostkit/bin/${b}"
@@ -498,7 +570,12 @@ for kind, link, target, sr in sorted(entries, key=lambda e: (e[0] != "directory"
             name, detail = "create", ""
     else:
         if link.is_symlink():
-            name, detail = ("ok", "") if (link.exists() and owns(link, target)) else ("repoint", f"was {os.readlink(link)}")
+            if link.exists() and owns(link, target):
+                name, detail = "ok", ""
+            elif link.exists() and not link.resolve().is_relative_to(args.root.resolve()):
+                name, detail = "refuse", f"a foreign link is there: {os.readlink(link)}"
+            else:
+                name, detail = "repoint", f"was {os.readlink(link)}"
         elif link.exists():
             name, detail = "refuse", f"a real {'directory' if link.is_dir() else 'file'} is there"
         else:
@@ -585,10 +662,7 @@ EOF
       PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1)
     mkdir -p "${tmp}/home/d/hostkit/.git/objects" "${tmp}/home/d/hostkit/.git/refs"
     printf 'ref: refs/heads/main\n' > "${tmp}/home/d/hostkit/.git/HEAD"
-    [[ "$(env -i "${git_env[@]}" git -C "${tmp}/home/d/hostkit" rev-parse --show-toplevel)" == \
-        "${tmp}/home/d/hostkit" ]] || fail "hostkit fixture git top-level escaped"
-    [[ "$(env -i "${git_env[@]}" git -C "${tmp}/home/d/hostkit" rev-parse --absolute-git-dir)" == \
-        "${tmp}/home/d/hostkit/.git" ]] || fail "hostkit fixture git directory escaped"
+    assert_isolated_git_repo "${tmp}/home/d/hostkit" "hostkit fixture" env -i "${git_env[@]}"
     env -i "${git_env[@]}" git -C "${tmp}/home/d/hostkit" -c init.defaultBranch=main init -q
   fi
   install_test_stubs "$tmp"
@@ -600,6 +674,8 @@ hostkit = "${tmp}/home/d/hostkit"
 wali = "${tmp}/home/d/wali"
 prism = "${tmp}/home/d/prism"
 pressure = "${tmp}/home/d/noctalia-resource-alert"
+fam = "${tmp}/home/d/familiar"
+ohai = "${tmp}/home/d/ohai"
 ops = "${tmp}/home/d/ops"
 look = "${tmp}/home/d/lookout"
 EOF
@@ -649,8 +725,7 @@ EOF
     chmod +x "${tmp}/bin/${command}"
   done
 
-  child_env "$tmp"
-  env -i "${reply[@]}" \
+  run_fixture_command "$tmp" \
     DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
     bash "${setup_root}/setup.sh" "$@"
 }
@@ -661,8 +736,16 @@ run_health() {
 
   install_test_stubs "$tmp"
 
-  child_env "$tmp"
-  env -i "${reply[@]}" "${repo_root}/bin/dotfiles-health" "$@"
+  run_fixture_command "$tmp" "${repo_root}/bin/dotfiles-health" "$@"
+}
+
+# The links setup's hostkit-policy phase makes on titan, for a health run as titan.
+link_titan_hostkit_policies() {
+  local tmp="$1" policy
+  mkdir -p "${tmp}/config/hostkit"
+  for policy in governor.toml budget.toml; do
+    ln -s "${repo_root}/hosts/titan/${policy}" "${tmp}/config/hostkit/${policy}"
+  done
 }
 
 prepare_health_fixture() {
@@ -699,227 +782,6 @@ test_setup_and_health_install_safe_noctalia_stubs() {
     fail "run_health did not install its own Noctalia stub"
 }
 
-test_bash_config_is_native_and_minimal() {
-  local tmp
-  tmp=$(make_tmpdir)
-  register_tmp_cleanup "$tmp"
-  mkdir -p "${tmp}/home"
-
-  if ! env -i \
-      HOME="${tmp}/home" \
-      HISTFILE="${tmp}/home/.bash_history" \
-      PATH=/usr/bin:/bin \
-      TERM=xterm-256color \
-      bash --noprofile --rcfile "${repo_root}/bashrc" -i -c '
-        set -euo pipefail
-
-        [[ "$PATH" == *"$HOME/bin:$HOME/.local/bin:$HOME/.cargo/bin:$HOME/go/bin:/usr/bin:/bin"* ]]
-        [[ "$EDITOR" == nvim ]]
-        [[ "$PAGER" == "less -R" ]]
-        [[ "$HISTCONTROL" == ignoreboth:erasedups ]]
-        [[ "$HISTSIZE" == 10000 ]]
-        [[ "$HISTFILESIZE" == 100000 ]]
-        [[ "$PROMPT_COMMAND" == "history -a; history -n" ]]
-        shopt -q histappend
-        shopt -q checkwinsize
-        [[ "$PS1" == "$1" ]]
-
-        backward=$(bind -q history-search-backward)
-        forward=$(bind -q history-search-forward)
-        [[ "$backward" == *"$2"* && "$backward" == *"$3"* ]]
-        [[ "$forward" == *"$4"* && "$forward" == *"$5"* ]]
-      ' bash '\[\e[36m\]\w\[\e[33m\]\$\[\e[0m\] ' '\eOA' '\e[A' '\eOB' '\e[B' \
-      2>/dev/null; then
-    fail "bashrc should configure the native interactive environment"
-  fi
-
-  if ! env -i HOME="${tmp}/home" PATH=/usr/bin:/bin \
-      bash --noprofile --norc -c '
-        source "$1"
-        [[ "$PATH" == /usr/bin:/bin ]]
-        [[ -z "${EDITOR+x}" ]]
-        [[ -z "${PAGER+x}" ]]
-      ' bash "${repo_root}/bashrc"; then
-    fail "bashrc should leave non-interactive shells unchanged"
-  fi
-
-  rm -rf "$tmp"
-}
-
-# The Noctalia CLI migrates the settings.toml under XDG_STATE_HOME as a side
-# effect, so every run outside a fixture gets a session tree of its own.
-noctalia_in() {
-  local root=$1
-  shift
-  mkdir -p "${root}/home" "${root}/config" "${root}/cache" "${root}/state"
-  HOME="${root}/home" XDG_CONFIG_HOME="${root}/config" \
-    XDG_CACHE_HOME="${root}/cache" XDG_STATE_HOME="${root}/state" \
-    noctalia "$@"
-}
-
-test_glow_theme_renders_color() {
-  local tmp theme output
-  tmp=$(make_tmpdir)
-  register_tmp_cleanup "$tmp"
-  theme="${tmp}/glow.json"
-
-  noctalia_in "${tmp}/session" theme \
-    --theme-json "${repo_root}/noctalia/palettes/Glow.json" --dark \
-    -r "${repo_root}/noctalia/templates/glow.json:${theme}" >/dev/null 2>&1 || \
-    fail "Noctalia should render the Glow stylesheet"
-  output=$(print -- '# Heading' | env -u NO_COLOR CLICOLOR_FORCE=1 \
-    glow --config /dev/null --style "$theme" - 2>&1) || \
-    fail "Glow should load the Noctalia stylesheet: ${output}"
-  [[ "$output" == *$'\e['* ]] || fail "Noctalia stylesheet should render ANSI color"
-
-  rm -rf "$tmp"
-}
-
-test_noctalia_lsd_theme_is_consumed() {
-  local tmp output
-  tmp=$(make_tmpdir)
-  register_tmp_cleanup "$tmp"
-  mkdir -p "${tmp}/config/lsd"
-
-  noctalia_in "${tmp}/session" theme \
-    --theme-json "${repo_root}/noctalia/palettes/Glow.json" --dark \
-    -r "${repo_root}/noctalia/templates/lsd.yaml:${tmp}/config/lsd/colors.yaml" \
-    >/dev/null 2>&1 || fail "Noctalia should render the LSD theme"
-
-  output=$(env -u NO_COLOR HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    LS_COLORS= TERM=xterm-256color \
-    lsd --config-file "${repo_root}/lsd/config.yaml" --color always --long \
-    "${tmp}/config/lsd/colors.yaml" 2>&1) || \
-    fail "LSD should load the rendered Noctalia theme: ${output}"
-  [[ "$output" != *Warning* ]] || fail "LSD emitted a theme warning: ${output}"
-  [[ "$output" == *$'\e[38;2;21;230;207m'* ]] || \
-    fail "LSD did not use the rendered primary color"
-
-  rm -rf "$tmp"
-}
-
-test_noctalia_theme_tests_leave_the_live_state_alone() {
-  local tmp live settings before
-  tmp=$(make_tmpdir)
-  register_tmp_cleanup "$tmp"
-  live="${tmp}/live"
-  settings="${live}/state/noctalia/settings.toml"
-  mkdir -p "${live}/home" "${live}/config" "${live}/cache" "${settings:h}"
-  # an older schema than the installed CLI writes: any run against this
-  # state migrates it, as one did to the live shell's state on 2026-10-28
-  print -r -- 'config_version = 12' > "$settings"
-  before=$(sha256sum < "$settings")
-
-  # the subshell sees the sentinel tree as the live session would; reset the
-  # inherited cleanup list so its EXIT trap removes only what it registers
-  (
-    _tmp_cleanup_paths=()
-    export HOME="${live}/home" XDG_CONFIG_HOME="${live}/config" \
-      XDG_CACHE_HOME="${live}/cache" XDG_STATE_HOME="${live}/state"
-    test_glow_theme_renders_color
-    test_noctalia_lsd_theme_is_consumed
-  )
-
-  [[ "$(sha256sum < "$settings")" == "$before" ]] || \
-    fail "a Noctalia theme test rewrote the session's settings.toml: $(<"$settings")"
-}
-
-test_noctalia_v5_config_contract() {
-  local tmp output templates
-  tmp=$(make_tmpdir)
-  register_tmp_cleanup "$tmp"
-  mkdir -p "${tmp}/home" "${tmp}/config/noctalia" \
-    "${tmp}/cache" "${tmp}/state"
-  ln -s "${repo_root}/noctalia/config.toml" \
-    "${tmp}/config/noctalia/config.toml"
-  ln -s "${repo_root}/noctalia/templates.toml" \
-    "${tmp}/config/noctalia/templates.toml"
-  ln -s "${repo_root}/noctalia/templates" \
-    "${tmp}/config/noctalia/templates"
-
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_CACHE_HOME="${tmp}/cache" XDG_STATE_HOME="${tmp}/state" \
-    noctalia config validate "${tmp}/config/noctalia" 2>&1) || \
-    fail "tracked Noctalia v5 config should validate: ${output}"
-  [[ "$output" != *WARN* && "$output" != *ERROR* ]] || \
-    fail "tracked Noctalia config emitted a warning or error: ${output}"
-
-  templates=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_CACHE_HOME="${tmp}/cache" XDG_STATE_HOME="${tmp}/state" \
-    noctalia theme --list-templates 2>/dev/null) || \
-    fail "Noctalia should list the tracked template registry"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai prism; do
-    print -r -- "$templates" | \
-      rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
-      fail "missing user template: ${id}"
-  done
-
-  python3 - "${repo_root}/noctalia/config.toml" \
-    "${repo_root}/noctalia/templates.toml" <<'PY'
-import sys, tomllib
-
-config = tomllib.load(open(sys.argv[1], "rb"))
-templates = tomllib.load(open(sys.argv[2], "rb"))["theme"]["templates"]
-assert config["accessibility"]["ui_scale"] == 1.05
-assert "ui_scale" not in config["shell"]
-assert config["theme"] == {
-    "mode": "dark", "source": "wallpaper", "wallpaper_scheme": "m3-tonal-spot"
-}
-assert config["wallpaper"]["automation"] == {"enabled": False}
-assert config["hooks"]["wallpaper_changed"] == [
-    '~/bin/prism context wallpaper "$NOCTALIA_WALLPAPER_PATH"',
-    "~/bin/walictl observe",
-]
-assert config["bar"]["default"]["start"] == ["workspaces", "cpu", "ram"]
-assert config["bar"]["default"]["center"] == ["active_window"]
-assert config["bar"]["default"]["end"] == [
-    "tray", "battery", "notifications", "output_volume",
-    "khughitt/prism:widget", "khughitt/wali-panel:widget", "clock",
-]
-assert "plugins" not in config
-assert not any(name.startswith("khughitt/") for name in config.get("widget", {}))
-assert templates["builtin_ids"] == [
-    "gtk3", "gtk4", "qt", "niri", "ghostty", "kitty", "btop"
-]
-assert templates["community_ids"] == ["zathura", "bat", "yazi"]
-assert set(templates["user"]) == {
-    "glow", "nvim", "claude", "codex", "lsd", "fzf", "fastfetch", "ohai", "prism"
-}
-assert templates["user"]["lsd"] == {
-    "input_path": "$XDG_CONFIG_HOME/noctalia/templates/lsd.yaml",
-    "output_path": "$XDG_CONFIG_HOME/lsd/colors.yaml",
-}
-assert templates["user"]["fzf"] == {
-    "input_path": "$XDG_CONFIG_HOME/noctalia/templates/fzf.conf",
-    "output_path": "$XDG_CACHE_HOME/noctalia/fzf.conf",
-}
-assert templates["user"]["fastfetch"] == {
-    "input_path": "$XDG_CONFIG_HOME/noctalia/templates/fastfetch.jsonc",
-    "output_path": "$XDG_CONFIG_HOME/fastfetch/config.jsonc",
-}
-PY
-}
-
-test_noctalia_template_hook_markers_are_reproducible() {
-  [[ -f "${repo_root}/gtk-3.0/gtk.css" ]] || \
-    fail "GTK 3 import stub must exist for clean setup"
-  ! git -C "$repo_root" check-ignore -q --no-index gtk-3.0/gtk.css || \
-    fail "GTK 3 import stub must not be ignored"
-  rg -q -F '@import url("noctalia.css");' \
-    "${repo_root}/gtk-3.0/gtk.css" || fail "missing GTK 3 Noctalia import"
-}
-
-test_compositors_use_noctalia_v5() {
-  local niri="${repo_root}/niri/config.kdl"
-  rg -q -F 'spawn-at-startup "noctalia"' "$niri" || fail "Niri does not start v5"
-  rg -q -F 'spawn "noctalia" "msg" "panel-toggle" "launcher"' "$niri" || \
-    fail "Niri launcher bind is not v5"
-  rg -q -F 'match app-id="dev.noctalia.Noctalia"' "$niri" || \
-    fail "Niri settings window is not floating"
-  ! rg -q 'noctalia-shell|qs.*noctalia' "$niri" || \
-    fail "active compositor config still calls Noctalia v4"
-}
-
 test_active_noctalia_code_has_no_v4_ipc() {
   local output exit_status files=(
     "${repo_root}/niri/config.kdl"
@@ -950,8 +812,7 @@ test_dotfiles_health_flags_a_copied_install() {
 
   for copy_path in "${tmp}/copy/bin/dotfiles-health" "${tmp}/home/bin/dotfiles-health"; do
     set +e
-    output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-      WORKTREE_SCAN_ROOT="${tmp}/home/d" "$copy_path" 2>&1)
+    output=$(run_fixture_command "$tmp" "$copy_path" 2>&1)
     exit_status=$?
     set -e
 
@@ -981,102 +842,6 @@ test_active_noctalia_code_has_no_v4_ipc_fails_on_scan_error() {
     fail "active Noctalia v4 scan should report its scan error: ${output}"
 }
 
-test_noctalia_builtin_hooks_leave_managed_configs_unchanged() {
-  local tmp config targets before after output hook_output=""
-  tmp=$(make_tmpdir)
-  register_tmp_cleanup "$tmp"
-  config="${tmp}/home/.config"
-  targets="${tmp}/targets"
-  mkdir -p "$config" "$targets/niri" \
-    "$targets/ghostty" "$targets/kitty/themes" "$targets/gtk-3.0" \
-    "$targets/gtk-4.0" "${tmp}/bin"
-  cp "${repo_root}/niri/config.kdl" "$targets/niri/config.kdl"
-  cp "${repo_root}/ghostty/config.ghostty" "$targets/ghostty/config.ghostty"
-  cp "${repo_root}/kitty/kitty.conf" "$targets/kitty/kitty.conf"
-  cp "${repo_root}/gtk-3.0/gtk.css" "$targets/gtk-3.0/gtk.css"
-  cp "${repo_root}/gtk-4.0/gtk.css" "$targets/gtk-4.0/gtk.css"
-
-  ln -s "$targets/niri" "$config/niri"
-  ln -s "$targets/kitty" "$config/kitty"
-  mkdir -p "$config/ghostty" "$config/gtk-3.0" "$config/gtk-4.0"
-  ln -s "$targets/ghostty/config.ghostty" "$config/ghostty/config.ghostty"
-  ln -s "$targets/gtk-3.0/gtk.css" "$config/gtk-3.0/gtk.css"
-  ln -s "$targets/gtk-4.0/gtk.css" "$config/gtk-4.0/gtk.css"
-  touch "$config/gtk-3.0/noctalia.css" "$config/gtk-4.0/noctalia.css"
-  touch "$config/kitty/themes/noctalia.conf"
-
-  for command in gsettings dconf pgrep pkill; do
-    printf '#!/usr/bin/env bash\nexit 1\n' > "${tmp}/bin/${command}"
-    chmod +x "${tmp}/bin/${command}"
-  done
-
-  before=$(find "$targets" -type f -print0 | sort -z | xargs -0 sha256sum)
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="$config" PATH="${tmp}/bin:$PATH" \
-    bash /usr/share/noctalia/assets/templates/niri/apply.sh apply 2>&1) || \
-    fail "Niri hook failed: ${output}"
-  hook_output+="Niri: ${output}"$'\n'
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="$config" PATH="${tmp}/bin:$PATH" \
-    bash /usr/share/noctalia/assets/templates/ghostty/apply.sh 2>&1) || \
-    fail "Ghostty hook failed: ${output}"
-  hook_output+="Ghostty: ${output}"$'\n'
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="$config" PATH="${tmp}/bin:$PATH" \
-    bash /usr/share/noctalia/assets/templates/kitty/apply.sh 2>&1) || \
-    fail "Kitty hook failed: ${output}"
-  hook_output+="Kitty: ${output}"$'\n'
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="$config" PATH="${tmp}/bin:$PATH" \
-    bash /usr/share/noctalia/assets/templates/gtk/apply.sh dark 2>&1) || \
-    fail "GTK hook failed: ${output}"
-  hook_output+="GTK: ${output}"$'\n'
-  after=$(find "$targets" -type f -print0 | sort -z | xargs -0 sha256sum)
-
-  [[ "$after" == "$before" ]] || \
-    fail "a built-in hook edited a disposable target: ${hook_output}"
-  [[ -L "$config/niri" && -L "$config/kitty" ]] || \
-    fail "a managed directory link was replaced: ${hook_output}"
-  for managed_path in ghostty/config.ghostty gtk-3.0/gtk.css gtk-4.0/gtk.css; do
-    [[ -L "$config/$managed_path" ]] || \
-      fail "a managed file link was replaced: ${managed_path}: ${hook_output}"
-  done
-}
-
-test_zsh_pager_is_ansi_aware() {
-  env -i \
-    HOME=/tmp \
-    HOSTNAME=dotfiles-test \
-    PATH=/usr/bin:/bin \
-    zsh -f -c 'source "$1"; [[ "$PAGER" == "less -R" ]]' \
-    zsh "${repo_root}/zshenv" || fail "zsh should configure an ANSI-aware pager"
-}
-
-# zsh reads zshenv on every start, so an isolated root a caller exports (a scratch
-# tasks registry under XDG_CONFIG_HOME=$(mktemp -d)) must survive it.
-test_zshenv_keeps_inherited_xdg_roots() {
-  local output
-  output=$(env -i \
-    HOME=/tmp \
-    HOSTNAME=dotfiles-test \
-    PATH=/usr/bin:/bin \
-    XDG_CONFIG_HOME=/isolated/config \
-    XDG_STATE_HOME=/isolated/state \
-    XDG_CACHE_HOME=/isolated/cache \
-    zsh -f -c 'source "$1"; print -r -- "$XDG_CONFIG_HOME|$XDG_STATE_HOME|$XDG_CACHE_HOME"' \
-    zsh "${repo_root}/zshenv")
-  [[ "$output" == "/isolated/config|/isolated/state|/isolated/cache" ]] || \
-    fail "zshenv replaced inherited XDG roots: ${output}"
-}
-
-test_zshenv_defaults_unset_xdg_roots() {
-  local output
-  output=$(env -i \
-    HOME=/tmp/xdg-home \
-    HOSTNAME=dotfiles-test \
-    PATH=/usr/bin:/bin \
-    zsh -f -c 'source "$1"; print -r -- "$XDG_CONFIG_HOME|$XDG_STATE_HOME|$XDG_CACHE_HOME"' \
-    zsh "${repo_root}/zshenv")
-  [[ "$output" == "/tmp/xdg-home/.config|/tmp/xdg-home/.local/state|/tmp/xdg-home/.cache" ]] || \
-    fail "zshenv did not default unset XDG roots: ${output}"
-}
-
 test_setup_dry_run_link_only_does_not_write_home() {
   local tmp output
   tmp=$(make_tmpdir)
@@ -1102,7 +867,7 @@ test_setup_dry_run_link_only_does_not_write_home() {
 }
 
 test_setup_link_only_creates_expected_links_without_external_clones() {
-  local tmp unit
+  local tmp unit command event
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
@@ -1131,6 +896,14 @@ test_setup_link_only_creates_expected_links_without_external_clones() {
   [[ "$(readlink "${tmp}/home/.zshrc")" == "${repo_root}/zshrc" ]] || \
     fail "expected ~/.zshrc to point at repo zshrc"
   [[ -L "${tmp}/home/.shell" ]] || fail "expected ~/.shell symlink"
+  for command in ops-policy gh; do
+    [[ "${tmp}/home/.local/bin/${command}" -ef "${tmp}/home/d/ops/bin/${command}" ]] || \
+      fail "expected ${command} on PATH from the ops checkout"
+  done
+  for event in pre-commit commit-msg pre-push; do
+    [[ "$(run_fixture_command "$tmp" git config --global --get "hook.ops-policy-${event}.event")" == "$event" ]] || \
+      fail "expected a global ops-policy hook for ${event}"
+  done
   [[ -d "${tmp}/config/lsd" && ! -L "${tmp}/config/lsd" ]] || \
     fail "expected a writable LSD config directory"
   [[ "${tmp}/config/lsd/config.yaml" -ef "${repo_root}/lsd/config.yaml" ]] || \
@@ -1162,7 +935,7 @@ test_setup_link_only_creates_expected_links_without_external_clones() {
   [[ "$(readlink "${tmp}/config/systemd/user/niri.service.d/stop-timeout.conf")" == \
       "${repo_root}/systemd/user/niri.service.d/stop-timeout.conf" ]] || \
     fail "expected niri stop-timeout override to point into the repository"
-  for unit in familiar-reap.service familiar-reap.timer nm-wired-autoconnect.service; do
+  for unit in familiar-reap.service familiar-reap.timer familiar-attention.service nm-wired-autoconnect.service; do
     [[ -L "${tmp}/config/systemd/user/${unit}" ]] || \
       fail "expected linked ${unit}"
     [[ "$(readlink "${tmp}/config/systemd/user/${unit}")" == \
@@ -1402,11 +1175,13 @@ test_noctalia_plugin_phase_links_and_enables_exact_ids() {
   [[ -f "${tmp}/data/noctalia/plugins/wali-panel/plugin.toml" ]]
   [[ -f "${tmp}/data/noctalia/plugins/prism/plugin.toml" ]]
   [[ -f "${tmp}/data/noctalia/plugins/resource-pressure-alert/plugin.toml" ]]
+  [[ "$(readlink "${tmp}/data/noctalia/plugins/familiar")" == "${tmp}/home/d/familiar/integrations/noctalia-plugin" ]] || \
+    fail "familiar plugin link must point at the familiar checkout's Noctalia plugin"
   [[ ! -e "${tmp}/data/noctalia/plugins/wali-panel/manifest.json" ]]
   [[ ! -e "${tmp}/data/noctalia/plugins/prism/manifest.json" ]]
   [[ ! -e "${tmp}/data/noctalia/plugins/resource-pressure-alert/manifest.json" ]]
-  [[ "$(<"$log")" == $'msg plugins enable khughitt/wali-panel\nmsg plugins enable khughitt/prism\nmsg plugins enable khughitt/resource-pressure-alert' ]] || \
-    fail "plugin phase did not issue the three exact enable calls"
+  [[ "$(<"$log")" == $'msg plugins enable khughitt/wali-panel\nmsg plugins enable khughitt/prism\nmsg plugins enable khughitt/resource-pressure-alert\nmsg plugins enable khughitt/familiar' ]] || \
+    fail "plugin phase did not issue the four exact enable calls: $(<"$log")"
 }
 
 test_default_setup_does_not_require_live_noctalia() {
@@ -1444,6 +1219,8 @@ EOF
     fail "default setup did not say the plugins are linked but not enabled: ${output}"
   [[ -L "${tmp}/data/noctalia/plugins/resource-pressure-alert" && "$output" == *"noctalia msg plugins enable khughitt/resource-pressure-alert"* ]] || \
     fail "offline setup must link resource alerts and name pending activation"
+  [[ -L "${tmp}/data/noctalia/plugins/familiar" && "$output" == *"noctalia msg plugins enable khughitt/familiar"* ]] || \
+    fail "offline setup must link the familiar plugin and name pending activation: ${output}"
 }
 
 test_noctalia_plugin_phase_fails_when_ipc_is_unavailable() {
@@ -1502,6 +1279,54 @@ test_noctalia_plugin_phase_requires_resource_source() {
   (( exit_status != 0 )) || fail "plugin setup accepted missing resource alert source"
   [[ "$output" == *"Link source does not exist"* && "$output" == *"d/noctalia-resource-alert"* ]] || \
     fail "plugin setup did not name the missing resource source: ${output}"
+}
+
+test_noctalia_plugin_phase_requires_familiar_source() {
+  local tmp output exit_status
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  set +e
+  output=$(FAMILIAR_PLUGIN_SOURCE_PRESENT=false run_setup "$tmp" --link-only \
+    --only noctalia-plugins 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "plugin setup accepted a missing familiar plugin source"
+  [[ "$output" == *"Link source does not exist"* && "$output" == *"d/familiar/integrations/noctalia-plugin"* ]] || \
+    fail "plugin setup did not name the missing familiar plugin source: ${output}"
+}
+
+test_familiar_plugin_health_failures() {
+  local tmp output exit_status defect plugin
+  for defect in wrong-link missing-manifest disabled; do
+    tmp=$(make_tmpdir)
+    register_tmp_cleanup "$tmp"
+    mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+    prepare_health_fixture "$tmp"
+    plugin="${tmp}/data/noctalia/plugins/familiar"
+    case "$defect" in
+      wrong-link)
+        mkdir -p "${tmp}/elsewhere"
+        touch "${tmp}/elsewhere/plugin.toml"
+        ln -sfn "${tmp}/elsewhere" "$plugin" ;;
+      missing-manifest)
+        rm "${tmp}/home/d/familiar/integrations/noctalia-plugin/plugin.toml" ;;
+    esac
+    set +e
+    if [[ "$defect" == disabled ]]; then
+      output=$(NOCTALIA_PLUGIN_LIST=$'khughitt/wali-panel [local] 1 enabled\nkhughitt/prism [local] 1 enabled\nkhughitt/resource-pressure-alert [local] 1 enabled\nkhughitt/familiar [local] 0.1.0 disabled' run_health "$tmp" --skip-systemd 2>&1)
+    else
+      output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
+    fi
+    exit_status=$?
+    set -e
+    (( exit_status != 0 )) || fail "health accepted familiar plugin ${defect}"
+    case "$defect" in
+      wrong-link) [[ "$output" == *"wrong link target"* && "$output" == *"familiar"* ]] || fail "$output" ;;
+      missing-manifest) [[ "$output" == *"missing or stale Noctalia plugin manifest: familiar"* ]] || fail "$output" ;;
+      disabled) [[ "$output" == *"Noctalia plugin not enabled: khughitt/familiar"* ]] || fail "$output" ;;
+    esac
+  done
 }
 
 test_resource_alert_health_failures() {
@@ -1731,8 +1556,7 @@ test_dotfiles_health_fails_wrong_prism_link_without_running_doctor() {
   prepare_health_fixture "$tmp"
   mkdir -p "${tmp}/config/wali"
   ln -s "${repo_root}/wali/titan/config.toml" "${tmp}/config/wali/config.toml"
-  mkdir -p "${tmp}/config/hostkit"
-  ln -s "${repo_root}/hosts/titan/budget.toml" "${tmp}/config/hostkit/budget.toml"
+  link_titan_hostkit_policies "$tmp"
   ln -s "${repo_root}/prism/europa" "${tmp}/config/prism"
 
   set +e
@@ -1788,28 +1612,6 @@ test_dotfiles_health_fails_unknown_host_wrong_prism_marker_without_doctor() {
   [[ "$exit_status" -ne 0 ]] || fail "health accepted a wrong Prism marker on an unknown host"
   [[ "$output" == *"wrong link target"* ]] || fail "health did not explain wrong Prism marker"
   [[ ! -e "$doctor_log" ]] || fail "health ran doctor after rejecting a wrong Prism marker"
-
-  rm -rf "$tmp"
-}
-
-# A worktree or scratch checkout of dotfiles has no sibling prism directory;
-# the launcher must reach prism through `~/d`, not through its own location.
-test_prism_launcher_survives_relocated_dotfiles_checkout() {
-  local tmp output
-  tmp=$(make_tmpdir)
-  register_tmp_cleanup "$tmp"
-  mkdir -p "${tmp}/worktrees/dotfiles/bin" "${tmp}/home/d/prism/bin"
-  cp -P "${repo_root}/bin/prism" "${tmp}/worktrees/dotfiles/bin/prism"
-  print -r -- '#!/usr/bin/env bash
-echo "prism ran: $*"' > "${tmp}/home/d/prism/bin/prism"
-  chmod +x "${tmp}/home/d/prism/bin/prism"
-
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    "${tmp}/worktrees/dotfiles/bin/prism" doctor) || \
-    fail "Prism launcher failed from a relocated dotfiles checkout"
-  [[ "$output" == "prism ran: doctor" ]] || \
-    fail "Prism launcher did not reach ~/d/prism: $output"
 
   rm -rf "$tmp"
 }
@@ -2018,6 +1820,68 @@ prepare_retention_health_fixture() {
   fi
 }
 
+# The packing job runs on the one host its unit names. The fake git answers the loose
+# count, so no case reads the live records repository.
+test_dotfiles_health_judges_records_packing_on_its_host() {
+  local tmp state loose expire expected output
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  prepare_retention_health_fixture "$tmp" disabled
+  cat > "${tmp}/bin/git" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  "-C /mnt/ssd/records count-objects") ;;
+  "-C /mnt/ssd/records config --get gc.pruneExpire")
+    expire=\$(< "${tmp}/expire"); [[ -n "\$expire" ]] || exit 1; printf '%s\n' "\$expire"; exit 0 ;;
+  *) exec /usr/bin/git "\$@" ;;
+esac
+loose=\$(< "${tmp}/loose")
+case "\$loose" in
+  unreadable) echo "fatal: cannot change to records" >&2; exit 128 ;;
+  partial) echo "error: unable to open object directory" >&2; echo "3 objects, 1 kilobytes"; exit 0 ;;
+esac
+printf '%s objects, 1 kilobytes\n' "\$loose"
+EOF
+  mv "${tmp}/bin/systemctl" "${tmp}/bin/systemctl-other"
+  cat > "${tmp}/bin/systemctl" <<EOF
+#!/usr/bin/env bash
+state=\$(< "${tmp}/state")
+case "\$*" in
+  "--user is-enabled records-pack.timer") [[ "\$state" != disabled ]] ;;
+  "--user is-active --quiet records-pack.timer") [[ "\$state" != inactive ]] ;;
+  "--user is-failed --quiet records-pack.service") [[ "\$state" == failed ]] ;;
+  *) exec "${tmp}/bin/systemctl-other" "\$@" ;;
+esac
+EOF
+  chmod +x "${tmp}/bin/git" "${tmp}/bin/systemctl"
+
+  while IFS='|' read -r state loose expire expected; do
+    print -r -- "$state" > "${tmp}/state"
+    print -r -- "$loose" > "${tmp}/loose"
+    print -r -- "$expire" > "${tmp}/expire"
+    output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" 2>&1 </dev/null) || true
+    [[ "$output" == *"$expected"* ]] || \
+      fail "records packing ${state} with ${loose} loose objects: expected '${expected}' in: ${output}"
+    [[ "$output" == *"Health check failed"* || "$output" == *"Health check passed"* ]] || \
+      fail "records packing ${state} with ${loose} loose objects stopped health early: ${output}"
+  done <<'EOF'
+ready|6700|never|[OK] records loose objects: 6700, limit 6700
+ready|6701|never|[FAIL] records packing is overdue: 6701 loose objects, limit 6700
+ready|unreadable|never|[FAIL] records loose objects could not be counted: fatal: cannot change to records
+ready|partial|never|[FAIL] records loose objects could not be counted: error: unable to open object directory
+ready|10|never|[OK] records repository keeps unreachable objects
+ready|10||[FAIL] records repository lets Git expire packed unreachable objects
+ready|10|2.weeks.ago|[FAIL] records repository lets Git expire packed unreachable objects
+disabled|10|never|[FAIL] records-pack.timer is not enabled and active
+inactive|10|never|[FAIL] records-pack.timer is not enabled and active
+failed|10|never|[FAIL] records-pack.service failed
+EOF
+
+  output=$(run_health "$tmp" 2>&1) || fail "health failed on a host without the packing job: ${output}"
+  [[ "$output" != *"records loose objects"* && "$output" != *"records-pack.timer is not"* ]] || \
+    fail "health judged records packing on another host: ${output}"
+}
+
 test_setup_links_retention_units_without_enabling_them() {
   local tmp unit output
   tmp=$(make_tmpdir)
@@ -2078,7 +1942,7 @@ test_dotfiles_health_fails_a_retention_unit_outside_the_hostkit_checkout() {
   exit_status=$?
   set -e
   (( exit_status != 0 )) || fail "health accepted a retention timer outside the hostkit checkout"
-  [[ "$output" == *"repoint"$'\t'"${tmp}/config/systemd/user/git-index-retention.timer"* ]] || \
+  [[ "$output" == *"refuse"$'\t'"${tmp}/config/systemd/user/git-index-retention.timer"* ]] || \
     fail "health did not name the wrong retention link: ${output}"
 }
 
@@ -2342,7 +2206,7 @@ test_dotfiles_health_fails_a_convergence_unit_outside_the_hostkit_checkout() {
     exit_status=$?
     set -e
     (( exit_status != 0 )) || fail "health accepted ${unit} outside the hostkit checkout"
-    [[ "$output" == *"repoint"$'\t'"${tmp}/config/systemd/user/${unit}"* ]] || \
+    [[ "$output" == *"refuse"$'\t'"${tmp}/config/systemd/user/${unit}"* ]] || \
       fail "health did not name the wrong ${unit} link: ${output}"
     [[ "$output" != *"prepared, awaiting host approval: git-index-health.timer"* ]] || \
       fail "health called convergence prepared with ${unit} outside hostkit: ${output}"
@@ -2383,10 +2247,15 @@ test_noctalia_v5_config_is_installed_and_validated() {
     XDG_STATE_HOME="${tmp}/state" \
     noctalia theme --list-templates 2>/dev/null) || \
     fail "Noctalia should load the installed template config"
-  for id in glow nvim claude codex lsd fzf fastfetch ohai prism; do
+  for id in glow nvim claude codex lsd fzf fastfetch prism; do
     print -r -- "$templates" | \
       rg -q "^[[:space:]]+${id}[[:space:]]+user([[:space:]]|$)" || \
       fail "Noctalia should register the ${id} user template"
+  done
+  for retired in ohai ohai_toasts; do
+    ! print -r -- "$templates" | \
+      rg -q "^[[:space:]]+${retired}[[:space:]]+user([[:space:]]|$)" || \
+      fail "Noctalia should not register the retired ${retired} user template"
   done
 
   rm -rf "$tmp"
@@ -2507,9 +2376,7 @@ test_clean_graphical_setup_creates_the_generated_theme_stubs() {
     "$fixture/niri/host_specific.sh" "${tmp}/bin/hostname" "${tmp}/bin/niri"
   prepare_manifest_fixture "$tmp" "$fixture"
 
-  HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_STATE_HOME="${tmp}/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --link-only --only graphical-config >/dev/null
 
   [[ -d "$fixture/prism/titan/contexts" ]] || \
@@ -2560,9 +2427,7 @@ test_setup_continues_past_a_failing_phase() {
   prepare_manifest_fixture "$tmp" "$fixture"
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --link-only --only graphical-config,mime 2>&1) || rc=$?
 
   [[ "$rc" -ne 0 ]] || \
@@ -2591,6 +2456,10 @@ test_preflight_reads_prism_sink_requirements() {
   cat > "${tmp}/home/d/prism/bin/prism" <<'EOF'
 #!/usr/bin/env bash
 [[ "$*" == requirements ]] || exit 64
+if [[ -v DOTFILES_TEST_PARENT_ONLY || -v XDG_RUNTIME_DIR ]]; then
+  printf 'requirements: unexpected test parent environment\n'
+  exit 1
+fi
 if [[ "${PRISM_REQUIREMENTS_STATUS:-0}" -ne 0 ]]; then
   printf 'requirements: debug-backdrop: qs is not installed — install quickshell (extra/quickshell)\n'
   printf 'requirements: niri: this niri does not accept the material node — install niri-material\n'
@@ -2605,9 +2474,7 @@ EOF
   done
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     PATH="${tmp}/bin:$PATH" PRISM_REQUIREMENTS_STATUS=1 \
     bash "$fixture/setup.sh" --link-only --only preflight 2>&1) || rc=$?
   [[ "$output" == *"MISSING  prism sink requirements"* ]] || \
@@ -2620,10 +2487,8 @@ EOF
     fail "preflight still restates a requirement the sink declares: ${output}"
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(DOTFILES_TEST_PARENT_ONLY=fake XDG_RUNTIME_DIR="${tmp}/runtime" \
+    run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --link-only --check 2>&1) || rc=$?
   [[ "$output" == *"ok       prism sink requirements"* ]] || \
     fail "preflight did not report prism's requirements as met: ${output}"
@@ -2631,9 +2496,7 @@ EOF
   # without node_modules prism cannot run; the finding above already names that
   rm -r "${tmp}/home/d/prism/node_modules"
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     PATH="${tmp}/bin:$PATH" PRISM_REQUIREMENTS_STATUS=1 \
     bash "$fixture/setup.sh" --link-only --only preflight 2>&1) || rc=$?
   [[ "$output" == *"MISSING  prism node dependencies"* ]] || \
@@ -2661,10 +2524,7 @@ test_preflight_reports_every_unmet_prerequisite_without_mutating() {
   chmod +x "${tmp}/bin/hostname"
 
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --headless --link-only --check 2>&1) || rc=$?
 
   [[ "$rc" -ne 0 ]] || \
@@ -2691,10 +2551,7 @@ test_preflight_reports_every_unmet_prerequisite_without_mutating() {
 
   # outside --check the same findings are reported but do not fail the phase
   rc=0
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" PATH="${tmp}/bin:$PATH" \
     bash "$fixture/setup.sh" --headless --link-only --only preflight 2>&1) || rc=$?
   [[ "$rc" -eq 0 ]] || \
     fail "preflight findings failed a normal run: ${output}"
@@ -2708,8 +2565,7 @@ configure_prism_runtime() {
   ln -s "${repo_root}/prism/titan" "${tmp}/config/prism"
   mkdir -p "${tmp}/config/wali"
   ln -s "${repo_root}/wali/titan/config.toml" "${tmp}/config/wali/config.toml"
-  mkdir -p "${tmp}/config/hostkit"
-  ln -s "${repo_root}/hosts/titan/budget.toml" "${tmp}/config/hostkit/budget.toml"
+  link_titan_hostkit_policies "$tmp"
 }
 
 test_dotfiles_health_checks_wali_config_link() {
@@ -2720,7 +2576,7 @@ test_dotfiles_health_checks_wali_config_link() {
   prepare_health_fixture "$tmp"
   ln -s "${repo_root}/prism/titan" "${tmp}/config/prism"
   ln -s "${repo_root}/wali/europa/config.toml" "${tmp}/config/wali/config.toml"
-  ln -s "${repo_root}/hosts/titan/budget.toml" "${tmp}/config/hostkit/budget.toml"
+  link_titan_hostkit_policies "$tmp"
 
   set +e
   output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
@@ -2745,31 +2601,6 @@ test_dotfiles_health_accepts_prism_runtime() {
   configure_prism_runtime "$tmp"
 
   PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd >/dev/null
-}
-
-test_kitty_os_overrides_are_selected_per_host() {
-  # kitty.conf includes ${HOSTNAME}.conf, and that file is where a machine
-  # picks its OS override. A symlink chosen by OS inside the shared tree would
-  # be flipped by whichever machine ran setup last.
-  local host_conf os_includes
-  ! rg -q 'os-local\.conf' "${repo_root}/kitty/kitty.conf" || \
-    fail "kitty.conf still includes an in-tree OS selection link"
-  [[ ! -e "${repo_root}/kitty/os-local.conf" && ! -L "${repo_root}/kitty/os-local.conf" ]] || \
-    fail "kitty/os-local.conf is still in the tree"
-  rg -q '^include \$\{HOSTNAME\}\.conf$' "${repo_root}/kitty/kitty.conf" || \
-    fail "kitty.conf no longer includes the per-host file"
-  for host_conf in "${repo_root}"/kitty/*.conf(N); do
-    case "${host_conf:t}" in
-      kitty.conf|os-*.conf|noctalia-selection-fallback.conf|prism-generated.conf) continue ;;
-    esac
-    os_includes=$(rg -c '^include os-(linux|macos)\.conf$' "$host_conf" 2>/dev/null || print 0)
-    [[ "$os_includes" == 1 ]] || \
-      fail "${host_conf:t} must include exactly one of os-linux.conf/os-macos.conf (found ${os_includes})"
-  done
-  rg -q '^include os-macos\.conf$' "${repo_root}/kitty/Keiths-MacBook-Air.local.conf" || \
-    fail "the macOS host does not select os-macos.conf"
-  rg -q '^include os-linux\.conf$' "${repo_root}/kitty/titan.conf" || \
-    fail "titan does not select os-linux.conf"
 }
 
 test_setup_kitty_phase_links_nothing_into_the_tree() {
@@ -2798,9 +2629,12 @@ test_dotfiles_health_flags_files_the_tree_does_not_own() {
   mkdir -p "${fixture}/bin" "${fixture}/lib" "${fixture}/kitty"
   cp "${repo_root}/bin/dotfiles-health" "${fixture}/bin/"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "${fixture}/lib/"
-  git -C "$fixture" init -q
+  mkdir -p "$fixture/.git/objects" "$fixture/.git/refs"
+  print -r -- 'ref: refs/heads/main' > "$fixture/.git/HEAD"
+  assert_isolated_git_repo "$fixture" "Kitty leak-check fixture" run_fixture_command "$tmp"
+  run_fixture_command "$tmp" git -C "$fixture" -c init.defaultBranch=main init -q
   print -r -- 'tracked' > "${fixture}/kitty/kitty.conf"
-  git -C "$fixture" add kitty/kitty.conf
+  run_fixture_command "$tmp" git -C "$fixture" add kitty/kitty.conf
   print -r -- 'left behind by an application' > "${fixture}/kitty/os-local.conf"
   print -r -- 'per-machine' > "${tmp}/state/noctalia.conf"
   ln -s "${tmp}/state/noctalia.conf" "${fixture}/kitty/noctalia.conf"
@@ -2922,10 +2756,7 @@ test_dotfiles_health_resolves_its_root_through_a_symlinked_path() {
   ln -s "$repo_root" "${tmp}/tree-alias"
   install_test_stubs "$tmp"
 
-  output=$(HOME="${tmp}/home" XDG_CACHE_HOME="${tmp}/cache" \
-    XDG_CONFIG_HOME="${tmp}/config" XDG_DATA_HOME="${tmp}/data" \
-    XDG_STATE_HOME="${tmp}/home/.local/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "${tmp}/tree-alias/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
     fail "health failed when invoked through a symlinked root: ${output}"
   [[ "$output" == *"Dotfiles root: ${repo_root}"* ]] || \
@@ -2946,9 +2777,7 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
   # declared directory that does not exist yet
   printf 'identities: []\n' > "$fixture/familiar/identities.yaml"
 
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "dropbox-ignore phase failed: ${output}"
 
@@ -2963,9 +2792,7 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
     fail "phase did not create every declared directory"
 
   # idempotent: a second run marks nothing again
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "second dropbox-ignore run failed: ${output}"
   [[ "$output" == *"[SKIPPING] already ignored: crush/.crush/"* ]] || \
@@ -2975,9 +2802,7 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
 
   # a declared file that does not exist is left alone, not created
   rm "$fixture/familiar/identities.yaml"
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "dropbox-ignore run with a missing file failed: ${output}"
   [[ ! -e "$fixture/familiar/identities.yaml" ]] || \
@@ -2995,9 +2820,7 @@ test_setup_dropbox_ignore_phase_dry_run_writes_nothing() {
   cp "${repo_root}/setup.sh" "$fixture/setup.sh"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
 
-  output=$(HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" \
-    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/state" \
-    WORKTREE_SCAN_ROOT="${tmp}/home/d" \
+  output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --dry-run --link-only --only dropbox-ignore 2>&1) || \
     fail "dry-run dropbox-ignore phase failed: ${output}"
   [[ "$output" == *"[DRY-RUN] attr -s com.dropbox.ignored -V 1 ${fixture}/fcitx/dbus"* ]] || \
@@ -3022,10 +2845,7 @@ test_dotfiles_health_fails_unmarked_declared_dropbox_ignore() {
   install_test_stubs "$tmp"
 
   set +e
-  output=$(HOME="${tmp}/home" XDG_CACHE_HOME="${tmp}/cache" \
-    XDG_CONFIG_HOME="${tmp}/config" XDG_DATA_HOME="${tmp}/data" \
-    XDG_STATE_HOME="${tmp}/home/.local/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1)
   exit_status=$?
   set -e
@@ -3035,10 +2855,7 @@ test_dotfiles_health_fails_unmarked_declared_dropbox_ignore() {
 
   attr -s com.dropbox.ignored -V 1 "$fixture/fcitx/dbus" >/dev/null
   set +e
-  output=$(HOME="${tmp}/home" XDG_CACHE_HOME="${tmp}/cache" \
-    XDG_CONFIG_HOME="${tmp}/config" XDG_DATA_HOME="${tmp}/data" \
-    XDG_STATE_HOME="${tmp}/home/.local/state" WORKTREE_SCAN_ROOT="${tmp}/home/d" \
-    PATH="${tmp}/bin:$PATH" \
+  output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1)
   set -e
   [[ "$output" != *"declared per-machine but syncing"* ]] || \
@@ -3217,16 +3034,139 @@ test_git_packing_health_reports_missing_and_stale_without_repair() {
   [[ ! -e "${tmp}/home/.gitconfig-synced" ]] || fail "health recreated missing include"
 }
 
-test_setup_links_hostkit_budget_for_known_host() {
-  local tmp
+test_git_packing_health_warns_for_stale_maintenance_locks() {
+  local tmp repo name stale_lock output warning unreadable
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  prepare_health_fixture "$tmp"
+  for name in 'stale repo' fresh unlocked nested/old; do
+    repo="${tmp}/home/d/$name"
+    mkdir -p "$repo/.git/objects" "$repo/.git/refs"
+    print -- 'ref: refs/heads/main' > "$repo/.git/HEAD"
+    assert_isolated_git_repo "$repo" "fixture" run_fixture_command "$tmp"
+  done
+
+  repo="${tmp}/home/d/stale repo"
+  print -- 'loose object' | run_fixture_command "$tmp" git -C "$repo" hash-object -w --stdin >/dev/null
+  stale_lock="$repo/.git/objects/maintenance.lock"
+  run_fixture_command "$tmp" python3 - "$stale_lock" \
+    "${tmp}/home/d/nested/old/.git/objects/maintenance.lock" \
+    "${tmp}/home/d/fresh/.git/objects/maintenance.lock" <<'PY'
+import os
+from pathlib import Path
+import sys
+import time
+
+for name, minutes in zip(sys.argv[1:], (90, 90, 30), strict=True):
+    Path(name).touch()
+    timestamp = time.time() - minutes * 60
+    os.utime(name, (timestamp, timestamp))
+PY
+
+  unreadable="${tmp}/home/d/00-unreadable"
+  mkdir -m 000 "$unreadable"
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || fail "$output"
+  if [[ ! -x "$unreadable" ]]; then
+    [[ "$output" == *'[WARN] cannot inspect Git maintenance'*'00-unreadable'* ]] ||
+      fail 'health omitted the unreadable child warning'
+  fi
+  warning=$(print -r -- "$output" | rg --no-config 'maintenance\.lock') || fail 'health omitted the stale lock'
+  [[ "$warning" == *'[WARN]'*'stale repo/.git/objects/maintenance.lock'*'1.5 hours old'*'loose-object count: 1'*'Peer host state is unknown'* ]] ||
+    fail "health omitted the lock path, age, count, or peer limitation: $warning"
+  [[ "$warning" != *$'\n'* ]] || fail "health reported more than one maintenance lock: $warning"
+  [[ -f "$stale_lock" ]] || fail 'health removed the stale lock'
+  [[ "$(run_fixture_command "$tmp" git -C "$repo" count-objects -v)" == 'count: 1'$'\n'* ]] ||
+    fail 'health changed the loose-object count'
+}
+
+test_setup_links_hostkit_policies_for_known_host() {
+  local tmp policy
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   PRISM_TEST_HOSTNAME=titan run_setup "$tmp" --link-only --headless >/dev/null
-  [[ -L "${tmp}/config/hostkit/budget.toml" ]] || \
-    fail "expected linked hostkit budget for titan"
-  [[ "$(readlink "${tmp}/config/hostkit/budget.toml")" == \
+  for policy in governor.toml budget.toml; do
+    [[ -L "${tmp}/config/hostkit/${policy}" ]] || \
+      fail "expected linked hostkit ${policy} for titan"
+    [[ "$(readlink "${tmp}/config/hostkit/${policy}")" == \
+        "${repo_root}/hosts/titan/${policy}" ]] || \
+      fail "expected hostkit ${policy} to point into repository"
+  done
+}
+
+# Everything a setup run left in the test's home, config, cache and data trees,
+# apart from what every run seeds: the sibling checkouts and the tasks registry.
+setup_run_writes() {
+  local tmp="$1"
+  ( cd "$tmp" && find home config cache data -mindepth 1 \
+      -not -path 'home/d' -not -path 'home/d/*' \
+      -not -path 'config/tasks' -not -path 'config/tasks/*' | LC_ALL=C sort )
+}
+
+# A host activation runs this phase alone to link a new policy, so the phase makes
+# the policy links and nothing else: no manifest link, no fzf theme file, no
+# OpenCode migration.
+test_setup_hostkit_policy_phase_links_only_the_policies() {
+  local tmp shadow entry output writes
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+
+  # A host with both policies.
+  mkdir -p "${tmp}/both/home" "${tmp}/both/config" "${tmp}/both/cache" "${tmp}/both/data"
+  output=$(PRISM_TEST_HOSTNAME=titan run_setup "${tmp}/both" \
+    --link-only --headless --only hostkit-policy 2>&1) || \
+    fail "hostkit-policy phase failed on a host with both policies: ${output}"
+  [[ "$output" == *"ok      hostkit-policy"* ]] || \
+    fail "hostkit-policy phase did not report itself: ${output}"
+  [[ "$(readlink "${tmp}/both/config/hostkit/governor.toml")" == \
+      "${repo_root}/hosts/titan/governor.toml" ]] || \
+    fail "hostkit-policy phase did not link titan's governor.toml"
+  [[ "$(readlink "${tmp}/both/config/hostkit/budget.toml")" == \
       "${repo_root}/hosts/titan/budget.toml" ]] || \
-    fail "expected hostkit budget to point into repository"
+    fail "hostkit-policy phase did not link titan's budget.toml"
+  writes=$(setup_run_writes "${tmp}/both")
+  [[ "$writes" == $'config/hostkit\nconfig/hostkit/budget.toml\nconfig/hostkit/governor.toml' ]] || \
+    fail "hostkit-policy phase wrote more than the two policy links:
+${writes}"
+
+  # A host with only governor.toml, in a shadow of the tree: the repository's own
+  # host directories each hold both files.
+  shadow="${tmp}/repo"
+  mkdir -p "${shadow}/hosts/governed-only"
+  for entry in "${repo_root}"/*(DN); do
+    [[ "${entry:t}" == hosts || "${entry:t}" == .git ]] && continue
+    ln -s "$entry" "${shadow}/${entry:t}"
+  done
+  print -- 'governor = false' > "${shadow}/hosts/governed-only/governor.toml"
+  mkdir -p "${tmp}/one/home" "${tmp}/one/config" "${tmp}/one/cache" "${tmp}/one/data"
+  output=$(PRISM_TEST_HOSTNAME=governed-only SETUP_ROOT="$shadow" run_setup "${tmp}/one" \
+    --link-only --headless --only hostkit-policy 2>&1) || \
+    fail "hostkit-policy phase failed on a host with only governor.toml: ${output}"
+  [[ "$(readlink "${tmp}/one/config/hostkit/governor.toml")" == \
+      "${shadow}/hosts/governed-only/governor.toml" ]] || \
+    fail "hostkit-policy phase did not link a lone governor.toml"
+  writes=$(setup_run_writes "${tmp}/one")
+  [[ "$writes" == $'config/hostkit\nconfig/hostkit/governor.toml' ]] || \
+    fail "hostkit-policy phase wrote more than the governor.toml link:
+${writes}"
+
+  # A host with no policy: nothing at all.
+  mkdir -p "${tmp}/none/home" "${tmp}/none/config" "${tmp}/none/cache" "${tmp}/none/data"
+  output=$(run_setup "${tmp}/none" --link-only --headless --only hostkit-policy 2>&1) || \
+    fail "hostkit-policy phase failed on a host with no policy: ${output}"
+  writes=$(setup_run_writes "${tmp}/none")
+  [[ -z "$writes" ]] || fail "hostkit-policy phase wrote on a host with no policy:
+${writes}"
+}
+
+test_setup_common_config_phase_leaves_hostkit_policies_alone() {
+  local tmp
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  PRISM_TEST_HOSTNAME=titan run_setup "$tmp" --link-only --headless --only common-config >/dev/null
+  [[ ! -e "${tmp}/config/hostkit/budget.toml" && ! -L "${tmp}/config/hostkit/budget.toml" ]] || \
+    fail "common-config still links the hostkit budget policy"
+  [[ ! -e "${tmp}/config/hostkit/governor.toml" && ! -L "${tmp}/config/hostkit/governor.toml" ]] || \
+    fail "common-config links the hostkit governor policy"
 }
 
 test_health_fails_when_hostkit_config_missing_or_scan_root_diverges() {
@@ -3256,7 +3196,7 @@ test_health_fails_when_hostkit_config_missing_or_scan_root_diverges() {
 }
 
 test_health_fails_when_host_budget_missing_or_policy_invalid() {
-  local tmp output exit_status
+  local tmp output exit_status old_schema_output old_schema_status
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   prepare_health_fixture "$tmp"
@@ -3277,18 +3217,78 @@ test_health_fails_when_host_budget_missing_or_policy_invalid() {
   [[ "$output" == *"host-budget is not on PATH"* ]] || \
     fail "health did not report host-budget missing on PATH: ${output}"
 
+  # A governor.toml that is not TOML, then one in the old budget schema.
   register_tmp_cleanup "${repo_root}/hosts/_test_corrupt"
   mkdir -p "${repo_root}/hosts/_test_corrupt"
-  printf 'invalid = toml [[[\n' > "${repo_root}/hosts/_test_corrupt/budget.toml"
+  printf 'invalid = toml [[[\n' > "${repo_root}/hosts/_test_corrupt/governor.toml"
 
   set +e
   output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
   exit_status=$?
+  cp "${repo_root}/hosts/titan/budget.toml" "${repo_root}/hosts/_test_corrupt/governor.toml"
+  old_schema_output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
+  old_schema_status=$?
   rm -rf "${repo_root}/hosts/_test_corrupt"
   set -e
-  (( exit_status != 0 )) || fail "health accepted corrupt budget policy"
-  [[ "$output" == *"host-budget policy invalid"* ]] || \
+  (( exit_status != 0 )) || fail "health accepted corrupt governor policy"
+  [[ "$output" == *"host-budget policy invalid: ${repo_root}/hosts/_test_corrupt/governor.toml"* ]] || \
     fail "health did not report invalid host-budget policy: ${output}"
+  [[ "$output" == *"[OK] host-budget policy: ${repo_root}/hosts/titan/governor.toml"* && \
+     "$output" == *"[OK] host-budget policy: ${repo_root}/hosts/europa/governor.toml"* ]] || \
+    fail "health did not validate each host's governor policy: ${output}"
+  (( old_schema_status != 0 )) || fail "health accepted a budget policy as governor.toml"
+  [[ "$old_schema_output" == *"host-budget policy invalid: ${repo_root}/hosts/_test_corrupt/governor.toml"* ]] || \
+    fail "health did not report an old-schema governor policy: ${old_schema_output}"
+}
+
+test_health_checks_the_installed_governor_policy() {
+  local tmp output exit_status link
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  configure_prism_runtime "$tmp"
+  link="${tmp}/config/hostkit/governor.toml"
+
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1) || \
+    fail "health rejected titan's linked policies: ${output}"
+  [[ "$output" == *"[OK] link: ${link} -> ${repo_root}/hosts/titan/governor.toml"* ]] || \
+    fail "health did not check the governor policy link: ${output}"
+  [[ "$output" == *"[OK] link: ${tmp}/config/hostkit/budget.toml -> ${repo_root}/hosts/titan/budget.toml"* ]] || \
+    fail "health no longer checks the budget policy link: ${output}"
+  [[ "$output" == *"[OK] host-budget show"* ]] || \
+    fail "health did not read the installed policy with host-budget show: ${output}"
+
+  rm "$link"
+  set +e
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted a host whose governor policy is not linked"
+  [[ "$output" == *"not a symlink: ${link}"* ]] || \
+    fail "health did not name the missing governor policy link: ${output}"
+
+  ln -s "${repo_root}/hosts/europa/governor.toml" "$link"
+  set +e
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted another host's governor policy"
+  [[ "$output" == *"wrong link target: ${link}"* ]] || \
+    fail "health did not explain the wrong governor policy link: ${output}"
+
+  # An installed policy the command refuses is reported by `show`, beside its link.
+  rm "$link"
+  mkdir -p "${tmp}/policy"
+  printf 'invalid = toml [[[\n' > "${tmp}/policy/governor.toml"
+  ln -s "${tmp}/policy/governor.toml" "$link"
+  set +e
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted an installed governor policy that does not load"
+  [[ "$output" == *"host-budget show failed"* ]] || \
+    fail "health did not report the failing host-budget show: ${output}"
 }
 
 test_setup_converts_bin_directory_and_links_tracked_scripts() {
@@ -3315,8 +3315,7 @@ test_setup_converts_bin_directory_and_links_tracked_scripts() {
     fail "setup removed an unmanaged file in ~/bin"
 
   prepare_health_fixture "$tmp"
-  child_env "$tmp"
-  output=$(env -i "${reply[@]}" "${tmp}/home/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
+  output=$(run_fixture_command "$tmp" "${tmp}/home/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
     fail "dotfiles-health failed when invoked via ~/bin/dotfiles-health symlink: ${output}"
 
   rm "${tmp}/home/bin/prism"
@@ -3455,7 +3454,8 @@ test_setup_backs_up_existing_regular_configs_and_refuses_existing_bak() {
 }
 
 test_setup_and_launchers_resolve_registered_checkouts_outside_home_d() {
-  local tmp relocated_tmp ext_xdg output exit_status
+  local tmp relocated_tmp ext_xdg fixture output exit_status entry tree_path
+  local -a theme_paths theme_before
   tmp=$(make_tmpdir)
   relocated_tmp=$(make_tmpdir)
   ext_xdg=$(make_tmpdir)
@@ -3504,10 +3504,25 @@ EOF
   printf '#!/bin/sh\nexit 0\n' > "${relocated_tmp}/lookout/bin/lookout"
   chmod +x "${relocated_tmp}/lookout/bin/lookout"
 
-  # Populate hostkit in relocated_tmp by seeding into tmp first then moving;
-  # leave ~/d as an empty directory (no checkouts inside ~/d) for git-packing-policy.
+  mkdir -p "${relocated_tmp}/prism/integrations/niri" "${relocated_tmp}/wali/shell" \
+    "${relocated_tmp}/familiar/bin" "${relocated_tmp}/familiar/integrations/noctalia-plugin" \
+    "${relocated_tmp}/ohai/src"
+  touch "${relocated_tmp}/familiar/integrations/noctalia-plugin/plugin.toml"
+  touch "${relocated_tmp}/ohai/src/shell.qml"
+  printf 'prism palette template\n' > "${relocated_tmp}/prism/integrations/niri/noctalia-palette.template"
+  printf 'export WALI_FIXTURE=relocated\n' > "${relocated_tmp}/wali/shell/wali.zsh"
+
+  mkdir -p "${relocated_tmp}/cats checkout/.venv/bin"
+  cat > "${relocated_tmp}/cats checkout/.venv/bin/cats" <<'EOF'
+#!/usr/bin/env sh
+printf 'relocated-cats:%s\n' "$1"
+EOF
+  chmod +x "${relocated_tmp}/cats checkout/.venv/bin/cats"
+
+  # Copy the hostkit and ops launchers, then leave ~/d empty for git-packing-policy.
   seed_external_checkouts "$tmp"
   cp -a "${tmp}/home/d/hostkit/." "${relocated_tmp}/hostkit/"
+  cp -a "${tmp}/home/d/ops/bin" "${relocated_tmp}/ops/"
   rm -rf "${tmp}/home/d" "${tmp}/config"
   mkdir -p "${tmp}/home/d"
 
@@ -3517,6 +3532,8 @@ hostkit = "${relocated_tmp}/hostkit"
 wali = "${relocated_tmp}/wali"
 prism = "${relocated_tmp}/prism"
 pressure = "${relocated_tmp}/noctalia-resource-alert"
+fam = "${relocated_tmp}/familiar"
+ohai = "${relocated_tmp}/ohai"
 ops = "${relocated_tmp}/ops"
 look = "${relocated_tmp}/lookout"
 EOF
@@ -3537,18 +3554,36 @@ EOF
     fail "bin/walictl did not execute relocated walictl: ${output}"
 
   # 2. Verify setup.sh phases (preflight, graphical-config, systemd, noctalia-plugins) and bin/dotfiles-health resolve relocated checkouts via XDG_CONFIG_HOME
+  theme_paths=(kitty/prism-generated.conf niri/prism.kdl)
+  for entry in "${DOTFILES_NOCTALIA_GENERATED[@]}"; do
+    theme_paths+=("${entry%%:*}")
+  done
+  for tree_path in "${theme_paths[@]}"; do
+    theme_before+=("$(stat -c '%d:%i %y %z %N' -- "${repo_root}/$tree_path" 2>/dev/null || print -r -- absent)")
+  done
+  fixture="${tmp}/repo"
+  mkdir -p "$fixture"
+  # Stage tracked working files without copying Git metadata or live state.
+  env -i HOME="${tmp}/home" PATH=/usr/bin:/bin \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -C "$repo_root" ls-files -z | tar -C "$repo_root" --null -T - -cf - | \
+    tar -C "$fixture" -xf -
+
   output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
     XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
     XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
     WORKTREE_SCAN_ROOT="${tmp}/missing-scan-root" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
     PATH="${tmp}/bin:/usr/bin:/bin" \
-    bash "${repo_root}/setup.sh" --link-only \
-    --only preflight,shell,common-config,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
+    CATS_ROOT="${relocated_tmp}/cats checkout" \
+    bash "$fixture/setup.sh" --link-only \
+    --only preflight,shell,common-config,hostkit-policy,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
     fail "setup.sh failed with relocated checkouts: ${output}"
 
   [[ "$output" == *"relocated-prism:apply niri"* ]] || \
     fail "graphical-config phase did not execute relocated prism: ${output}"
+  [[ "${tmp}/home/.local/bin/gh" -ef "${relocated_tmp}/ops/bin/gh" ]] || \
+    fail "shell phase did not link gh from relocated ops checkout"
   [[ "$(readlink "${ext_xdg}/systemd/user/wali-rotate.service")" == "${relocated_tmp}/wali/systemd/wali-rotate.service" ]] || \
     fail "systemd phase did not link wali-rotate.service from relocated wali checkout"
   [[ "$(readlink "${ext_xdg}/systemd/user/git-index-retention.service")" == "${relocated_tmp}/hostkit/systemd/user/git-index-retention.service" ]] || \
@@ -3557,22 +3592,76 @@ EOF
     fail "noctalia-plugins phase did not link prism from relocated prism checkout"
   [[ "$(readlink "${tmp}/data/noctalia/plugins/resource-pressure-alert")" == "${relocated_tmp}/noctalia-resource-alert" ]] || \
     fail "noctalia-plugins phase did not link resource-pressure-alert from relocated checkout"
+  [[ "$(readlink "${tmp}/data/noctalia/plugins/familiar")" == "${relocated_tmp}/familiar/integrations/noctalia-plugin" ]] || \
+    fail "noctalia-plugins phase did not link familiar from relocated familiar checkout"
+
+  python3 - "$ext_xdg" <<'PYTHON'
+from pathlib import Path
+import sys
+import tomllib
+
+config = Path(sys.argv[1])
+with (config / "noctalia/templates.toml").open("rb") as stream:
+    templates = tomllib.load(stream)["theme"]["templates"]["user"]
+assert "ohai" not in templates, "retired ohai user template should not be present"
+assert "ohai_toasts" not in templates, "retired ohai_toasts user template should not be present"
+for name, expected in (
+    ("prism", "prism palette template"),
+):
+    source = Path(templates[name]["input_path"].replace("$XDG_CONFIG_HOME", str(config)))
+    assert source.read_text().strip() == expected, f"Noctalia did not find the relocated {name} template"
+PYTHON
+  [[ "${ext_xdg}/dotfiles/familiar" -ef "${relocated_tmp}/familiar" ]] || \
+    fail "Familiar launchers did not follow the registry"
+  [[ "${ext_xdg}/dotfiles/ohai" -ef "${relocated_tmp}/ohai" ]] || \
+    fail "Ohai renderer link did not follow the registry"
+  [[ "${ext_xdg}/dotfiles/wali.zsh" -ef "${relocated_tmp}/wali/shell/wali.zsh" ]] || \
+    fail "Wali shell helpers did not follow the registry"
+  output=$(env -i HOME="${tmp}/home" PATH="${tmp}/home/.local/bin:/usr/bin:/bin" \
+    cats --version) || fail "shell phase did not install Cats on PATH"
+  [[ "$output" == "relocated-cats:--version" ]] || fail "Cats did not execute from the selected checkout"
+
+  # A searchable directory passes a bare -x test; setup must refuse it and keep the launcher.
+  mkdir -p "${relocated_tmp}/broken cats/.venv/bin/cats"
+  set +e
+  output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
+    XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
+    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
+    WORKTREE_SCAN_ROOT="${tmp}/missing-scan-root" \
+    GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
+    PATH="${tmp}/bin:/usr/bin:/bin" \
+    CATS_ROOT="${relocated_tmp}/broken cats" \
+    bash "$fixture/setup.sh" --link-only --only shell 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "setup accepted a directory as the Cats launcher: ${output}"
+  [[ "$output" == *"CATS_ROOT must be an absolute Cats checkout"* ]] || \
+    fail "setup did not name CATS_ROOT when refusing a directory: ${output}"
+  [[ "${tmp}/home/.local/bin/cats" -ef "${relocated_tmp}/cats checkout/.venv/bin/cats" ]] || \
+    fail "a refused CATS_ROOT replaced the existing Cats launcher"
 
   output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
     XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
     XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
     PATH="${tmp}/bin:${tmp}/home/bin:${tmp}/home/.local/bin:/usr/bin:/bin" \
-    "${repo_root}/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
+    "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
     fail "dotfiles-health failed with relocated checkouts: ${output}"
 
-  # 3. Verify fallback when a prefix (fam) is omitted from projects.toml or tasks is absent
+  local i
+  for (( i = 1; i <= ${#theme_paths}; i++ )); do
+    tree_path="${theme_paths[$i]}"
+    [[ "$(stat -c '%d:%i %y %z %N' -- "${repo_root}/$tree_path" 2>/dev/null || print -r -- absent)" == "${theme_before[$i]}" ]] || \
+      fail "relocated checkout test changed ${tree_path} in the source checkout"
+  done
+
+  # 3. Verify fallback when a prefix is omitted from projects.toml or tasks is absent
   output=$(env -i HOME="${tmp}/home" XDG_CONFIG_HOME="$ext_xdg" \
     WORKTREE_SCAN_ROOT="${tmp}/scan-fallback" PATH="${tmp}/bin:/usr/bin:/bin" \
-    bash -c 'source "$1"; dotfiles_project_root fam' bash "${repo_root}/lib/dotfiles-setup-data.bash") || \
-    fail "dotfiles_project_root failed to fall back for unregistered prefix fam"
-  [[ "$output" == "${tmp}/scan-fallback/familiar" ]] || \
-    fail "expected fallback path ${tmp}/scan-fallback/familiar, got: ${output}"
+    bash -c 'source "$1"; dotfiles_project_root unregistered' bash "${repo_root}/lib/dotfiles-setup-data.bash") || \
+    fail "dotfiles_project_root failed to fall back for an unregistered prefix"
+  [[ "$output" == "${tmp}/scan-fallback/unregistered" ]] || \
+    fail "expected fallback path ${tmp}/scan-fallback/unregistered, got: ${output}"
 
   output=$(env -i HOME="${tmp}/home" XDG_CONFIG_HOME="$ext_xdg" \
     WORKTREE_SCAN_ROOT="${tmp}/scan-fallback" PATH="/usr/bin:/bin" \
@@ -3613,6 +3702,45 @@ EOF
   done
 }
 
+
+test_registry_lookups_ignore_the_current_checkout() {
+  # On a records client, tasks refuses inside a project checkout whose records live on
+  # another host. The registry is host-wide, so the lookups must not depend on the cwd.
+  local tmp output checkout launcher
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  checkout="${tmp}/checkout"
+  # HOME deliberately does not exist: a first setup can ask before it is populated.
+  mkdir -p "${tmp}/bin" "$checkout" "${tmp}/prism/bin" "${tmp}/wali/bin"
+  cat > "${tmp}/bin/tasks" <<EOF
+#!/bin/sh
+case "\$PWD" in
+  "${checkout}"*) echo '{"error":{"kind":"records_on_titan"}}' >&2; exit 1 ;;
+esac
+[ "\$*" = "projects --paths --json" ] || exit 9
+printf '%s\\n' '{"projects":[{"prefix":"prism","root":"${tmp}/prism"},{"prefix":"wali","root":"${tmp}/wali"}]}'
+EOF
+  for launcher in prism/bin/prism wali/bin/walictl; do
+    printf '#!/bin/sh\nprintf "%%s in %%s\\n" "$1" "$PWD"\n' > "${tmp}/${launcher}"
+    chmod +x "${tmp}/${launcher}"
+  done
+  chmod +x "${tmp}/bin/tasks"
+
+  # The launched command still runs where the caller stood.
+  for launcher in prism walictl; do
+    output=$(cd "$checkout" && env -i HOME="${tmp}/home" PATH="${tmp}/bin:/usr/bin:/bin" \
+      "${repo_root}/bin/${launcher}" probe 2>&1) || \
+      fail "bin/${launcher} failed inside a project checkout: ${output}"
+    [[ "$output" == "probe in ${checkout}" ]] || \
+      fail "bin/${launcher} did not keep the caller's directory: ${output}"
+  done
+  output=$(cd "$checkout" && env -i HOME="${tmp}/home" PATH="${tmp}/bin:/usr/bin:/bin" \
+    bash -c 'source "$1"; dotfiles_project_root prism; pwd' bash \
+    "${repo_root}/lib/dotfiles-setup-data.bash" 2>&1) || \
+    fail "dotfiles_project_root failed inside a project checkout: ${output}"
+  [[ "$output" == "${tmp}/prism"$'\n'"${checkout}" ]] || \
+    fail "dotfiles_project_root gave the wrong root or moved the caller: ${output}"
+}
 
 prepare_mindful_owner_fixture() {
   local tmp="$1" command
@@ -3731,128 +3859,44 @@ test_setup_keeps_owner_links_and_never_recreates_donor_runtime() {
   done
 }
 
-# Keep the default integration set; explicit names exercise one receiver without
-# unrelated shell/desktop prerequisites. Arguments name functions, never shell text.
-if (( $# )); then
-  for test_case in "$@"; do
-    [[ "$test_case" == test_* ]] && (( ${+functions[$test_case]} )) || fail "unknown test case: $test_case"
-    "$test_case"
+test_setup_and_health_link_registered_ohai_without_toast_template() {
+  local tmp output
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  OHAI_SOURCE_PRESENT=false seed_external_checkouts "$tmp"
+  cat > "${tmp}/bin/hostname" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "${PRISM_TEST_HOSTNAME:-dotfiles-test-unconfigured}"
+EOF
+  chmod +x "${tmp}/bin/hostname"
+
+  mkdir -p "${tmp}/home/d/ohai/toasts/templates/noctalia"
+  printf 'retired template\n' > "${tmp}/home/d/ohai/toasts/templates/noctalia/ohai-toasts-theme.toml"
+  output=$(run_fixture_command "$tmp" \
+    DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
+    bash "${repo_root}/setup.sh" --link-only --only app-config 2>&1) || \
+    fail "setup failed when registered ohai lacks src/shell.qml: ${output}"
+  [[ ! -e "${tmp}/config/dotfiles/ohai" && ! -L "${tmp}/config/dotfiles/ohai" ]] || \
+    fail "setup linked dotfiles/ohai from a checkout lacking src/shell.qml"
+
+  mkdir -p "${tmp}/home/d/ohai/src"
+  touch "${tmp}/home/d/ohai/src/shell.qml"
+  output=$(run_fixture_command "$tmp" \
+    DOTFILES_OPENCODE_RUNTIME_SOURCE="${tmp}/opencode-runtime-source" \
+    bash "${repo_root}/setup.sh" --link-only --only app-config 2>&1) || \
+    fail "setup failed with registered ohai checkout: ${output}"
+  [[ -L "${tmp}/config/dotfiles/ohai" && \
+    "$(readlink "${tmp}/config/dotfiles/ohai")" == "${tmp}/home/d/ohai" ]] || \
+    fail "setup did not link dotfiles/ohai to the registered ohai checkout"
+
+  prepare_health_fixture "$tmp"
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || \
+    fail "dotfiles-health failed with retired ohai_toasts removed: ${output}"
+  for retired in ohai ohai_toasts; do
+    ! print -r -- "$output" | rg -q "Noctalia user template: ${retired}($|[[:space:]])" || \
+      fail "dotfiles-health still checks retired Noctalia user template ${retired}: ${output}"
   done
-  print -- "setup and health tests passed ($# selected cases)"
-  exit 0
-fi
+}
 
-test_tmp_cleanup_runs_only_at_process_exit
-
-test_git_packing_setup_is_scoped_idempotent_and_dry_run_safe
-test_git_packing_health_reports_missing_and_stale_without_repair
-
-test_tmp_cleanup_is_centralized
-test_setup_and_health_install_safe_noctalia_stubs
-test_bash_config_is_native_and_minimal
-test_glow_theme_renders_color
-test_noctalia_lsd_theme_is_consumed
-test_noctalia_theme_tests_leave_the_live_state_alone
-test_noctalia_v5_config_contract
-test_noctalia_template_hook_markers_are_reproducible
-test_compositors_use_noctalia_v5
-test_active_noctalia_code_has_no_v4_ipc
-test_active_noctalia_code_has_no_v4_ipc_fails_on_scan_error
-test_noctalia_builtin_hooks_leave_managed_configs_unchanged
-test_zsh_pager_is_ansi_aware
-test_zshenv_keeps_inherited_xdg_roots
-test_zshenv_defaults_unset_xdg_roots
-test_setup_dry_run_link_only_does_not_write_home
-test_setup_link_only_creates_expected_links_without_external_clones
-test_setup_shell_generates_static_zsh_completions
-test_setup_dry_run_can_enable_user_timers
-test_setup_only_runs_selected_phase
-test_setup_only_accepts_multiple_phases
-test_setup_only_rejects_unknown_phase
-test_setup_names_missing_hostkit_checkout
-test_setup_headless_installs_no_font_packages
-test_setup_graphical_arch_keeps_font_packages
-test_setup_ubuntu_omits_archive_fzf_and_zoxide
-test_setup_ubuntu_links_fd_to_fdfind
-test_dotfiles_health_flags_a_copied_install
-test_noctalia_plugin_phase_links_and_enables_exact_ids
-test_default_setup_does_not_require_live_noctalia
-test_noctalia_plugin_phase_fails_when_ipc_is_unavailable
-test_noctalia_plugin_phase_requires_prism_source
-test_noctalia_plugin_phase_requires_wali_source
-test_noctalia_plugin_phase_requires_resource_source
-test_resource_alert_health_failures
-test_dotfiles_health_skips_prism_when_unconfigured
-test_dotfiles_health_fails_missing_noctalia_config
-test_dotfiles_health_fails_wrong_noctalia_plugin_link
-test_dotfiles_health_fails_stale_noctalia_plugin_manifest
-test_dotfiles_health_fails_when_wali_plugin_is_not_enabled
-test_dotfiles_health_fails_when_prism_plugin_is_not_enabled
-test_dotfiles_health_fails_when_plugin_list_is_unavailable
-test_dotfiles_health_offline_flag_skips_only_plugin_ipc
-test_dotfiles_health_skips_noctalia_on_macos
-test_prism_launcher_survives_relocated_dotfiles_checkout
-test_dotfiles_health_fails_unknown_host_wrong_prism_marker_without_doctor
-test_dotfiles_health_fails_unknown_host_dangling_prism_marker_without_doctor
-test_dotfiles_health_fails_wrong_prism_link_without_running_doctor
-test_dotfiles_health_ignores_brave_runtime_symlinks
-test_dotfiles_health_ignores_unmanaged_config_symlinks
-test_dotfiles_health_checks_enabled_user_timer
-test_dotfiles_health_fails_stale_wali_timer_wants_link
-test_setup_links_retention_units_without_enabling_them
-test_dotfiles_health_reports_disabled_retention_as_prepared
-test_dotfiles_health_fails_a_retention_unit_outside_the_hostkit_checkout
-test_dotfiles_health_does_not_call_missing_retention_links_prepared
-test_dotfiles_health_reports_retention_prepared_beside_unrelated_failures
-test_dotfiles_health_checks_an_enabled_retention_timer
-test_setup_links_convergence_units_without_enabling_them
-test_dotfiles_health_reports_disabled_convergence_as_prepared
-test_dotfiles_health_does_not_call_missing_convergence_links_prepared
-test_dotfiles_health_checks_an_enabled_convergence_timer
-test_dotfiles_health_validates_the_convergence_wants_link
-test_dotfiles_health_fails_a_convergence_unit_outside_the_hostkit_checkout
-test_noctalia_v5_config_is_installed_and_validated
-test_setup_graphical_config_hands_material_ownership_to_prism
-test_setup_renders_the_theme_when_the_output_is_empty
-test_setup_names_the_theme_command_when_noctalia_is_down
-test_setup_graphical_config_links_wali_config_for_known_host
-test_clean_graphical_setup_creates_the_generated_theme_stubs
-test_dotfiles_health_accepts_prism_runtime
-test_dotfiles_health_checks_wali_config_link
-test_dotfiles_health_rejects_missing_or_external_prism_contexts
-test_dotfiles_health_flags_files_the_tree_does_not_own
-test_dotfiles_health_fails_when_prism_doctor_fails
-test_dotfiles_health_rejects_noctalia_config_warning
-test_dotfiles_health_rejects_noctalia_template_state_override
-test_dotfiles_health_rejects_competing_wallpaper_rotators
-test_dotfiles_health_resolves_its_root_through_a_symlinked_path
-test_setup_dropbox_ignore_phase_marks_declared_paths
-test_setup_dropbox_ignore_phase_dry_run_writes_nothing
-test_dotfiles_health_fails_unmarked_declared_dropbox_ignore
-test_setup_dropbox_ignore_phase_skips_without_dropbox
-test_dotfiles_health_skips_dropbox_checks_without_dropbox
-test_dotfiles_health_fails_wrong_opencode_theme_link
-test_dotfiles_health_rejects_symlinked_opencode_local
-test_setup_continues_past_a_failing_phase
-test_preflight_reports_every_unmet_prerequisite_without_mutating
-test_preflight_reads_prism_sink_requirements
-test_kitty_os_overrides_are_selected_per_host
-test_setup_kitty_phase_links_nothing_into_the_tree
-
-test_setup_links_hostkit_budget_for_known_host
-test_health_fails_when_hostkit_config_missing_or_scan_root_diverges
-test_health_fails_when_host_budget_missing_or_policy_invalid
-
-test_mindful_owner_delegates_to_exact_home_launcher
-test_mindful_owner_failure_is_a_health_failure
-test_mindful_owner_skip_systemd_keeps_launcher_probe
-test_mindful_partial_markers_cannot_hide_a_missing_launcher
-test_setup_keeps_owner_links_and_never_recreates_donor_runtime
-
-test_setup_converts_bin_directory_and_links_tracked_scripts
-test_setup_and_health_enforce_manifests_and_retired_configs
-test_setup_migrates_legacy_yazi_symlink_across_full_phase_order
-test_setup_backs_up_existing_regular_configs_and_refuses_existing_bak
-test_setup_and_launchers_resolve_registered_checkouts_outside_home_d
-
-print -- "setup and health tests passed"
+run_suite_cases "${0:A}" "setup and health tests" "$@"

@@ -120,19 +120,17 @@ spawn-at-startup "wl-clip-persist" "--clipboard" "regular"
 spawn-at-startup "~/.config/niri/scripts/fill-new-window"
 // Dropdown terminals (layer-shell, never on a workspace); pre-spawned hidden so the first toggle is instant.
 spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "term"
-spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ipython"
 spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ghci"
-spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "mindful"
-spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "dashboard"
-spawn-sh-at-startup "qs -p ~/d/software/ohai/ohai/shell.qml"
-spawn-sh-at-startup "node ~/d/software/ohai/bin/ohai-mcp"
+// spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "dashboard"
+// spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "mindful"
+// spawn-at-startup "~/.config/niri/scripts/dropdown" "--hidden" "ipython"
+spawn-sh-at-startup "ohai=\"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/ohai\"; if [ -f \"$ohai/src/shell.qml\" ]; then exec qs -d -p \"$ohai/src/shell.qml\"; fi"
 
-// Replaces `ohai-status reset`, whose binary is deleted — familiar owns agent state now.
-// Retained workspace-awareness feed: niri-windows.json maps windows to workspaces and
-// resyncs on every window/workspace event and every change to agents.json. A SessionStart
-// hook cannot follow later moves; if the watcher dies, this feed goes stale.
-spawn-sh-at-startup "~/d/familiar/bin/familiar-niri watch"
-spawn-sh-at-startup "qs -d -p ~/d/familiar/integrations/niri-desktop"
+// Familiar's attention coordinator (familiar-niri watch) runs as a supervised user unit
+// (systemd/user/familiar-attention.service) that restarts it on failure; niri has
+// imported NIRI_SOCKET into the user manager before it runs startup commands.
+spawn-at-startup "systemctl" "--user" "start" "familiar-attention.service"
+spawn-sh-at-startup "exec qs -d -p \"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/familiar/integrations/niri-desktop\""
 
 prefer-no-csd
 
@@ -171,6 +169,11 @@ blur {
 
 layer-rule {
     match namespace=r#"^noctalia-(bar-[^"]+|notification|dock|panel|attached-panel|osd)$"#
+    background-effect { xray false; }
+}
+
+layer-rule {
+    match namespace="^ohai-toasts$"
     background-effect { xray false; }
 }
 
@@ -258,10 +261,10 @@ binds {
     Super+Shift+Return hotkey-overlay-title="Open Terminal in a New Workspace Below" { spawn-sh "~/.config/niri/scripts/spawn-in-new-workspace kitty"; }
     Super+E hotkey-overlay-title="Open File Manager" { spawn "kitty" "yazi"; }
     Alt+Return hotkey-overlay-title="Toggle Dropdown Terminal" repeat=false { spawn "~/.config/niri/scripts/dropdown" "term"; }
-    Alt+P hotkey-overlay-title="Toggle Dropdown IPython" repeat=false { spawn "~/.config/niri/scripts/dropdown" "ipython"; }
+    // Alt+P hotkey-overlay-title="Toggle Dropdown IPython" repeat=false { spawn "~/.config/niri/scripts/dropdown" "ipython"; }
     //Alt+G hotkey-overlay-title="Toggle Dropdown GHCi" repeat=false { spawn "~/.config/niri/scripts/dropdown" "ghci"; }
-    Alt+M hotkey-overlay-title="Toggle Mindful Scratchpad" repeat=false { spawn "~/.config/niri/scripts/dropdown" "mindful"; }
-    Alt+D hotkey-overlay-title="Toggle Lookout Dashboard" repeat=false { spawn "~/.config/niri/scripts/dropdown" "dashboard"; }
+    // Alt+M hotkey-overlay-title="Toggle Mindful Scratchpad" repeat=false { spawn "~/.config/niri/scripts/dropdown" "mindful"; }
+    // Alt+D hotkey-overlay-title="Toggle Lookout Dashboard" repeat=false { spawn "~/.config/niri/scripts/dropdown" "dashboard"; }
     Super+Alt+L hotkey-overlay-title="Lock Screen" { spawn "swaylock"; }
     Super+Q repeat=false { close-window; }
     Alt+F4 repeat=false { close-window; }

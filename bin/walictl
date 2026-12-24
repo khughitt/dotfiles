@@ -12,7 +12,9 @@ if command -v tasks >/dev/null 2>&1; then
         echo "walictl: python3 is required when tasks is installed" >&2
         exit 1
     fi
-    if ! json_out="$(tasks projects --paths --json)"; then
+    # The registry is host-wide, but on a records client tasks refuses to run inside
+    # a project checkout, so ask from /.
+    if ! json_out="$(cd / && tasks projects --paths --json)"; then
         echo "walictl: tasks projects --paths --json failed" >&2
         exit 1
     fi

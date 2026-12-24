@@ -94,10 +94,23 @@ return {
   -- Science-project markdown references
   -- ---------------------------------------------------------------------
   {
-    url = vim.fn.expand('~/d/science-md.nvim'),
-    name = 'science-md.nvim',
+    'khughitt/science-md.nvim',
     ft = 'markdown',
     opts = {},
+  },
+
+  -- ---------------------------------------------------------------------
+  -- lean.nvim
+  -- ---------------------------------------------------------------------
+  {
+    "Julian/lean.nvim",
+    event = { 'BufReadPre *.lean', 'BufNewFile *.lean' },
+    init = function()
+      ---@type lean.Config
+      vim.g.lean_config = { -- see the manual for full configuration options
+        mappings = true,
+      }
+    end,
   },
 
   -- ---------------------------------------------------------------------

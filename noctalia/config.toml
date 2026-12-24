@@ -25,7 +25,7 @@ order = ["default"]
 background_opacity = 0.93
 center = ["active_window"]
 end = ["tray", "battery", "notifications", "output_volume", "khughitt/prism:widget", "khughitt/wali-panel:widget", "clock"]
-start = ["workspaces", "cpu", "ram"]
+start = ["khughitt/familiar:workspaces", "cpu", "ram"]
 
 [desktop_widgets]
 enabled = false
@@ -44,7 +44,7 @@ position_vertical = "top_right"
 transparency_mode = "glass"
 
 [hooks]
-theme_mode_changed = ["~/d/familiar/bin/familiar-noctalia scheme-sync"]
+theme_mode_changed = ['"${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/familiar/bin/familiar-noctalia" scheme-sync']
 wallpaper_changed = ["~/bin/prism context wallpaper \"$NOCTALIA_WALLPAPER_PATH\"", "~/bin/walictl observe"]
 colors_changed = ["~/bin/prism apply niri"]
 

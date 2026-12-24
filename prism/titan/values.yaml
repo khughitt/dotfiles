@@ -7,6 +7,7 @@ glass.inactive.chromaticAberration: 0
 glass.inactive.distortion: 0
 glass.inactive.noise: 0
 glass.inactive.saturation: 1
+shell.remap: false
 _wallpapers:
   4702efa8:
     _source: /mnt/ssd/Dropbox/linux/backgrounds/3440/PXL_20220504_214013482.jpg

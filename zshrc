@@ -76,6 +76,19 @@ bindkey '^[[1;3C' forward-word   # Alt-Right
 zinit ice pick"async.zsh" src"pure.zsh"
 zinit light sindresorhus/pure
 
+# Inside tmux, mark prompts and command output the way kitty does outside it; tmux's
+# Alt-y binding (tmux.conf) copies by these marks. Must come after the prompt is set up.
+_ksi=${KITTY_INSTALLATION_DIR:-/usr/lib/kitty}/shell-integration/zsh/kitty-integration
+if [[ -n $TMUX && -r $_ksi ]]; then
+    # Read, then unset, by the integration at the first prompt: not just while sourcing.
+    KITTY_SHELL_INTEGRATION="no-cursor no-title no-cwd no-sudo"
+    # A function, not a script: sourced, its `emulate -L` would reset this shell's options.
+    autoload -Uz -- $_ksi
+    kitty-integration
+    unfunction kitty-integration
+fi
+unset _ksi
+
 zinit light "djui/alias-tips"
 zinit light "mdumitru/fancy-ctrl-z"
 
@@ -118,6 +131,9 @@ export MAMBA_EXE="$HOME/.local/bin/micromamba"
 export MAMBA_ROOT_PREFIX="$HOME/micromamba"
 
 if [[ -x "$MAMBA_EXE" ]]; then
+    # dev.zsh aliases mamba; when this file is sourced again, that alias would be
+    # expanded inside the hook's own `mamba()` definition.
+    unalias mamba 2>/dev/null
     __mamba_setup="$("$MAMBA_EXE" shell hook --shell zsh --root-prefix "$MAMBA_ROOT_PREFIX")" || return 1
     eval "$__mamba_setup"
     unset __mamba_setup
@@ -133,8 +149,10 @@ for file in "${shell_fragments[@]}"; do
 done
 unset file shell_fragments
 
-# wali's helpers live in their own checkout, reached the way bin/walictl is.
-[[ -r "${HOME}/d/wali/shell/wali.zsh" ]] && source "${HOME}/d/wali/shell/wali.zsh"
+# Setup links Wali's helpers from its registered checkout.
+_wali_shell="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/wali.zsh"
+[[ -r "$_wali_shell" ]] && source "$_wali_shell"
+unset _wali_shell
 
 if [[ -d "${HOME}/.shell/private" ]]; then
     for file in "${HOME}/.shell/private"/*; do

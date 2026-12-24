@@ -34,14 +34,6 @@ glass.saturation: 0.95
 glass.inactive.saturation: 0.85
 glass.iridescence: 0
 glass.inactive.iridescence: 0.01
-glass.aurora: 0
-glass.inactive.aurora: 0.01
-glass.auroraDriftHz: 4
-glass.inactive.auroraDriftHz: 4
-glass.auroraColorA: "#3dffb0"
-glass.inactive.auroraColorA: "#3dffb0"
-glass.auroraColorB: "#7a5cff"
-glass.inactive.auroraColorB: "#7a5cff"
 glass.bypass.backdrop: false
 glass.bypass.distortion: false
 glass.bypass.refraction: false
@@ -51,7 +43,6 @@ glass.bypass.tint: false
 glass.bypass.saturation: false
 glass.bypass.noise: false
 glass.bypass.iridescence: false
-glass.bypass.aurora: true
 glass.ring.focus: true
 glass.ring.colorSource: familiar
 glass.ring.color: "#ccccff"
