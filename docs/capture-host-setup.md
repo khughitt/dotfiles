@@ -58,11 +58,19 @@ replaces every grant with that account's rules.
 Check authorization from the capture account without changing the display:
 
 ```sh
-sudo -n -l /usr/bin/chvt
-sudo -n -l /usr/bin/tee /sys/class/graphics/fb0/blank
-sudo -n -l /usr/local/sbin/gpu-ctl fan auto
+sudo -n -ll /usr/bin/chvt
+sudo -n -ll /usr/bin/tee /sys/class/graphics/fb0/blank
+sudo -n -ll /usr/local/sbin/gpu-ctl fan auto
 /usr/local/sbin/gpu-ctl status
 ```
+
+`-ll` prints the rule that matched. A working grant shows its own file on the
+`Sudoers entry:` line (`/etc/sudoers.d/50-chvt`, `50-fb-blank` or `50-gpu-ctl`) and
+`Options: !authenticate`. Read those two lines, not the exit status: an account that
+may also run any command with a password (the usual wheel rule) gets exit 0 for every
+command, and a missing or narrower grant then shows `/etc/sudoers` with no
+`!authenticate`. `sudo -n -l` hides the difference. Running a command under `sudo -n`
+does not test its grant either, because a cached credential lets it through.
 
 To revoke these grants, remove `/etc/sudoers.d/50-chvt`,
 `/etc/sudoers.d/50-fb-blank`, `/etc/sudoers.d/50-gpu-ctl` and

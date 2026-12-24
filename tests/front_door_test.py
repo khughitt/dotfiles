@@ -533,6 +533,43 @@ sys.exit(17)
     assert json.loads((evidence / "outer.json").read_text())["exit"] == 17
 
 
+def process_is_running(pid, proc=Path("/proc")):
+    """Whether pid is alive and not a zombie, judged from one read of its state."""
+    try:
+        stat = (proc / str(pid) / "stat").read_text()
+    except (FileNotFoundError, ProcessLookupError):  # reaped before or during the read
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def test_process_is_running_accepts_a_child_reaped_during_the_read(tmp_path, monkeypatch):
+    status = tmp_path / "7/stat"
+    status.parent.mkdir()
+    status.write_text("7 (sleep) S 1 7 7\n")
+    assert process_is_running(7, tmp_path)
+    status.write_text("7 (a) Z) S 1 7 7\n")  # the state follows the last parenthesis
+    assert process_is_running(7, tmp_path)
+    status.write_text("7 (sleep) Z 1 7 7\n")
+    assert not process_is_running(7, tmp_path)
+
+    # The child disappears after any existence check and before its state is read.
+    read_text = Path.read_text
+
+    def reaped_first(path, *args, **kwargs):
+        if path == status:
+            path.unlink()
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", reaped_first)
+    assert not process_is_running(7, tmp_path)
+    monkeypatch.undo()
+    assert not process_is_running(7, tmp_path)
+
+    status.write_text("not a stat line")
+    with pytest.raises(IndexError):
+        process_is_running(7, tmp_path)
+
+
 def test_ci_pipeline_stops_its_surviving_child(door):
     state = door.root.parent / "ci-state"
     door.env.update(CI_STATE_DIR=str(state), UV_PYTHON=sys.executable)
@@ -550,9 +587,8 @@ sys.exit(17)
         result = door.script("ci")
         assert result.returncode == 17, result.stdout + result.stderr
         pid = json.loads(pidfile.read_text())["pid"]
-        status = Path(f"/proc/{pid}/stat")
         for _ in range(50):
-            if not status.exists() or status.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+            if not process_is_running(pid):
                 break
             time.sleep(.01)
         else:
@@ -729,11 +765,10 @@ signal.pause()
             "exit": 128 + signum, "interrupted": signum,
         }
         assert not (evidence / "verdict.json").exists()
-        status = Path(f"/proc/{owned['pid']}/stat")
         deadline = time.monotonic() + 1
-        while status.exists() and status.read_text().rsplit(")", 1)[1].split()[0] != "Z" and time.monotonic() < deadline:
+        while (running := process_is_running(owned["pid"])) and time.monotonic() < deadline:
             time.sleep(.01)
-        assert not status.exists() or status.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+        assert not running
     finally:
         if group is None and pidfile.exists():
             group = json.loads(pidfile.read_text())["group"]

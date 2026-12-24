@@ -333,10 +333,13 @@ systemctl restart systemd-vconsole-setup
 ```
 
 If no KEYMAP line exists, add `KEYMAP=us-tmux`. The map must live under the kbd
-search tree; keymap/sd-vconsole initramfs hooks also find it by name. Run
-`mkinitcpio -P` if the early-boot keymap must change. Alt+Left/Right no longer switch
+search tree beside the stock us map, which it includes by name; from the checkout
+`loadkeys` cannot resolve that include. The sd-vconsole initramfs hook finds both
+maps by name. Run `mkinitcpio -P` if the early-boot keymap must change, and check
+that it prints no `file not found` error for a keymap. Alt+Left/Right no longer switch
 VTs; Alt+F<n> still does. The protected console-keymap Zsh test compiles the map
-with loadkeys and checks Alt and Shift+Enter without taking the live console.
+beside the stock one with loadkeys, checks Alt and Shift+Enter, and runs the host's
+sd-vconsole hook over it where that is installed, without taking the live console.
 
 ## Keyring unlock at console login
 

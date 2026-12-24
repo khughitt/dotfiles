@@ -10,7 +10,11 @@
 # digits get an ESC prefix but cursor keys cannot. Alt+F<n> still switches VTs.
 #
 # Install: docs/fresh-install-hardening.md, "Console keymap".
-include "/usr/share/kbd/keymaps/i386/qwerty/us.map"
+#
+# Name the stock map without a directory or compression suffix: loadkeys then finds
+# us.map or us.map.gz beside this file once installed, and mkinitcpio's sd-vconsole
+# hook, which copies an absolute include literally, finds it for the initramfs.
+include "us.map"
 
 string F70 = "\033[1;3A"
 string F71 = "\033[1;3B"

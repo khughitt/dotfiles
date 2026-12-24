@@ -657,7 +657,8 @@ function apply_graphical_manifest() {
 function setup_shell_links() {
     phase "Shell links"
     if [[ -n "${CATS_ROOT:-}" &&
-        ( "$CATS_ROOT" != /* || ! -x "$CATS_ROOT/.venv/bin/cats" ) ]]; then
+        ( "$CATS_ROOT" != /* || ! -f "$CATS_ROOT/.venv/bin/cats" ||
+            ! -x "$CATS_ROOT/.venv/bin/cats" ) ]]; then
         echo "CATS_ROOT must be an absolute Cats checkout with an installed .venv/bin/cats" >&2
         return 1
     fi

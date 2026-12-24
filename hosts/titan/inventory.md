@@ -247,7 +247,7 @@ validate kernel, boot, device or other classes.
 - **Mechanism:** boot-generated — `mkinitcpio -P` (run by the `mkinitcpio` pacman hooks on every kernel or driver install) builds `/boot/initramfs-linux.img` from the file and `/etc/mkinitcpio.d/linux.preset`
 - **Winning source:** `/etc/mkinitcpio.conf`; the preset is the stock one written by the package's install script
 - **Purpose:** early KMS for the NVIDIA open driver (the four modules loaded from the initramfs before the display manager); `sd-vconsole` sets the console keymap and font under the `systemd` hook
-- **Confidence:** traced for the delta; post-reboot readback 2026-12-21 (read-only, boot of 05:05 EST after the 04:55 image rebuild): `HOOKS` and `MODULES` as above. The real-root `systemd-vconsole-setup` loaded `KEYMAP=us-tmux` with no loadkeys error. The initramfs run failed with `cannot open include file /usr/share/kbd/keymaps/i386/qwerty/us.map`, and every `mkinitcpio` build has printed the matching `ERROR: file not found` since at least 2026-12-05. That comes from the absolute include in `kbd/us-tmux.map`, not from dropping `keymap`: `sd-vconsole` copies the literal path, and the host ships `us.map.gz` (fix tracked separately). The user accepted the journal as the post-reboot check; the console was not exercised on a VT
+- **Confidence:** traced for the delta; post-reboot readback 2026-12-21 (read-only, boot of 05:05 EST after the 04:55 image rebuild): `HOOKS` and `MODULES` as above. The real-root `systemd-vconsole-setup` loaded `KEYMAP=us-tmux` with no loadkeys error. The initramfs run failed with `cannot open include file /usr/share/kbd/keymaps/i386/qwerty/us.map`, and every `mkinitcpio` build has printed the matching `ERROR: file not found` since at least 2026-12-05. That comes from the absolute include in `kbd/us-tmux.map`, not from dropping `keymap`: `sd-vconsole` copies the literal path, and the host ships `us.map.gz`. The tracked map now includes `us.map` by name; the installed copy and the built image keep the old include until the map is reinstalled and `mkinitcpio -P` is run. The user accepted the journal as the post-reboot check; the console was not exercised on a VT
 - **Package owner:** `mkinitcpio 42.2-1` (reported `[modified]`)
 - **Tracked source:** none — not adopted; this entry records the delta
 - **Installed matches source:** n/a
@@ -309,8 +309,8 @@ validate kernel, boot, device or other classes.
 - **Purpose:** keep container storage for the mindful stack off the root filesystem (the path name and dotfiles `systemd/user/mindful-docker.service`); the NVIDIA runtime is for GPU containers
 - **Confidence:** traced; the reason the data root sits on the DRAM-less P2 rather than the ADATA the README recommends for scratch is unrecorded
 - **Package owner:** none (`docker 1:29.8.0-1` ships no `daemon.json`)
-- **Tracked source:** none — a candidate for `hosts/titan/etc/docker/daemon.json` if adopted later; not adopted in this task
-- **Installed matches source:** n/a
+- **Tracked source:** `hosts/titan/etc/docker/daemon.json`
+- **Installed matches source:** yes — `just drift` 2026-12-24
 - **Persistence:** service-managed — read at daemon start; the enablement symlink persists across boots
 - **Previous value:** unknown — no earlier copy exists
 - **Vendor default:** no file — `dockerd` then uses `/var/lib/docker`, driver auto-selected (`overlay2` on ext4), no extra runtimes (`dockerd` documentation)

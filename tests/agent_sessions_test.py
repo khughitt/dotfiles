@@ -47,10 +47,10 @@ sys.exit(7)
     tint.write_text('#!/bin/sh\n[ "$1" = -- ] || exit 9\nshift\nexport TEST_TINT=1\nexec "$@"\n')
     tint.chmod(0o755)
 
-    def run(command, *args, setting="1", stdin=None, stdout=None):
+    def run(command, *args, setting="1", stdin=None, stdout=None, extra_env=None):
         env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin",
                "XDG_CONFIG_HOME": str(home / ".config"), "ZDOTDIR": str(home),
-               "HOSTKIT_AGENT_SESSIONS": setting}
+               "HOSTKIT_AGENT_SESSIONS": setting, **(extra_env or {})}
         return subprocess.run(
             ["zsh", "-f", "-c",
              '[[ ! -e "$1" ]] || source "$1"; source "$2"; source "$3"; eval "$4"',
@@ -65,7 +65,7 @@ sys.exit(7)
 
 @pytest.mark.parametrize(("name", "tool"), [
     *[(name, name) for name in TOOLS],
-    ("cl", "claude"), ("clr", "claude"), ("clp", "claude"),
+    ("cl", "claude"), ("clr", "claude"),
     ("co", "codex"), ("cor", "codex"), ("ay", "agy"), ("cr", "crush"),
     ("clw", "claude"), ("cow", "codex"), ("cowo", "codex"), ("cowor", "codex"),
 ])
@@ -86,6 +86,27 @@ def test_agent_routes_preserve_arguments_and_homes(shell, name, tool):
         assert data["home"] == str(home / ".codex-work")
     if name == "cowor":
         assert "resume" in data["argv"]
+
+
+def test_clp_passes_the_science_plugin_directory(shell, tmp_path):
+    plugins = tmp_path / "science plugins"
+    plugins.mkdir()
+    result = shell[0]("clp", "${HOME}", "a b",
+                      extra_env={"CLAUDE_SCIENCE_PLUGIN_DIR": str(plugins)})
+    assert result.returncode == 7, result.stderr
+    data = json.loads(result.stdout)
+    assert data["tool"] == "claude"
+    assert data["scoped"] == "1"
+    assert data["argv"][-4:] == ["--plugin-dir", str(plugins), "${HOME}", "a b"]
+
+
+@pytest.mark.parametrize("value", [None, "", "/nonexistent/science-plugins"])
+def test_clp_refuses_without_a_plugin_directory(shell, value):
+    extra = {} if value is None else {"CLAUDE_SCIENCE_PLUGIN_DIR": value}
+    result = shell[0]("clp", "a b", extra_env=extra)
+    assert result.returncode == 1
+    assert "set CLAUDE_SCIENCE_PLUGIN_DIR" in result.stderr
+    assert result.stdout == ""
 
 
 def test_codex_literal_no_daemon_after_delimiter_is_preserved(shell):

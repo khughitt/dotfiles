@@ -13,7 +13,34 @@ fail() {
 # point at a string entry (KT_FN, 0xf1xx), not at the plain keysym the stock
 # map replicates there, and the strings must be the xterm modifier sequences
 # tmux decodes as M-<key>.
-table=$(loadkeys -m "${repo_root}/kbd/us-tmux.map") || fail "kbd/us-tmux.map does not compile"
+#
+# The map includes the stock map by name, which loadkeys resolves beside the
+# including file, so compile it from a directory laid out like the installed one.
+stock_dir=/usr/share/kbd/keymaps/i386/qwerty
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+stock_maps=("$stock_dir"/us.map*(N))
+(( ${#stock_maps} )) || fail "no stock us map in ${stock_dir}"
+cp -- "${stock_maps[@]}" "${repo_root}/kbd/us-tmux.map" "$tmp/"
+table=$(loadkeys -m "$tmp/us-tmux.map") || fail "kbd/us-tmux.map does not compile beside the stock us map"
+
+# mkinitcpio's sd-vconsole hook copies every included map into the initramfs, taking
+# an absolute include literally. Run the host's hook against the tracked map and
+# require each file it adds to exist, with the stock map among them.
+hook=/usr/lib/initcpio/install/sd-vconsole
+if [[ -r "$hook" ]]; then
+  print -r -- "KEYMAP=${repo_root}/kbd/us-tmux.map" > "$tmp/vconsole.conf"
+  sed "s#/etc/vconsole.conf#${tmp}/vconsole.conf#g" "$hook" > "$tmp/hook"
+  added=$(env -i PATH=/usr/bin:/bin bash -O extglob -c '
+    add_systemd_unit() { :; }; add_binary() { :; }; add_udev_rule() { :; }
+    add_file() { printf "%s\n" "$1"; }
+    source "$1"; build' bash "$tmp/hook") || fail "the sd-vconsole hook failed on kbd/us-tmux.map"
+  for file in ${(f)added}; do
+    [[ -f "$file" ]] || fail "the sd-vconsole hook adds ${file}, which does not exist"
+  done
+  [[ $'\n'"$added"$'\n' == *$'\n'"${stock_dir}/us.map"* ]] || \
+    fail "the sd-vconsole hook does not add the stock us map: ${added}"
+fi
 
 alt_column() {
   local keycode="$1"

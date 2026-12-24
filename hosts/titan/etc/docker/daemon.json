@@ -1,0 +1,10 @@
+{
+    "data-root": "/var/lib/mindful/data",
+    "runtimes": {
+        "nvidia": {
+            "args": [],
+            "path": "nvidia-container-runtime"
+        }
+    },
+    "storage-driver": "overlay2"
+}

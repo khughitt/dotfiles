@@ -414,7 +414,7 @@ seed_external_checkouts() {
     if [[ -n "$hostkit_src" && -d "$hostkit_src" ]]; then
       cp "${hostkit_src}/install.toml" "${tmp}/home/d/hostkit/install.toml"
       cp -R "${hostkit_src}/src" "${tmp}/home/d/hostkit/src"
-      for b in hostkit-config worktree hostkit-links work-link host-load host-drift host-governor git-index-retention git-index-health; do
+      for b in hostkit-config worktree hostkit-links work-link host-launch host-load host-drift host-governor git-index-retention git-index-health; do
         if [[ -f "${hostkit_src}/bin/${b}" ]]; then
           cp "${hostkit_src}/bin/${b}" "${tmp}/home/d/hostkit/bin/${b}"
           chmod +x "${tmp}/home/d/hostkit/bin/${b}"
@@ -3456,6 +3456,24 @@ PYTHON
     cats --version) || fail "shell phase did not install Cats on PATH"
   [[ "$output" == "relocated-cats:--version" ]] || fail "Cats did not execute from the selected checkout"
 
+  # A searchable directory passes a bare -x test; setup must refuse it and keep the launcher.
+  mkdir -p "${relocated_tmp}/broken cats/.venv/bin/cats"
+  set +e
+  output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
+    XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
+    XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
+    WORKTREE_SCAN_ROOT="${tmp}/missing-scan-root" \
+    GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
+    PATH="${tmp}/bin:/usr/bin:/bin" \
+    CATS_ROOT="${relocated_tmp}/broken cats" \
+    bash "$fixture/setup.sh" --link-only --only shell 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "setup accepted a directory as the Cats launcher: ${output}"
+  [[ "$output" == *"CATS_ROOT must be an absolute Cats checkout"* ]] || \
+    fail "setup did not name CATS_ROOT when refusing a directory: ${output}"
+  [[ "${tmp}/home/.local/bin/cats" -ef "${relocated_tmp}/cats checkout/.venv/bin/cats" ]] || \
+    fail "a refused CATS_ROOT replaced the existing Cats launcher"
 
   output=$(env -i HOME="${tmp}/home" USER=dotfiles-test LOGNAME=dotfiles-test \
     XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
