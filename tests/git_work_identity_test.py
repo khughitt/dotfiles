@@ -67,6 +67,8 @@ def sandbox(tmp_path):
         "ssh://git@github-work/another-org/tool.git",
         "github-work:another-org/tool.git",
         "ssh://github-work/another-org/tool.git",
+        "ssh://git@github-work:22/another-org/tool.git",
+        "ssh://github-work:22/another-org/tool.git",
     ],
 )
 @pytest.mark.parametrize("where", ["cainex/repo", "guild/work/repo", "repo"])

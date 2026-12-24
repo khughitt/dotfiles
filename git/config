@@ -56,7 +56,11 @@
 	path = ~/.gitconfig-cainex
 [includeIf "hasconfig:remote.*.url:ssh://git@github-work/**"]
 	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:ssh://git@github-work:*/**"]
+	path = ~/.gitconfig-cainex
 [includeIf "hasconfig:remote.*.url:ssh://github-work/**"]
+	path = ~/.gitconfig-cainex
+[includeIf "hasconfig:remote.*.url:ssh://github-work:*/**"]
 	path = ~/.gitconfig-cainex
 [includeIf "hasconfig:remote.*.url:*:[Cc][Aa][Ii][Nn][Ee][Xx][Oo][Ff][Ff][Ii][Cc][Ii][Aa][Ll]/**"]
 	path = ~/.gitconfig-cainex
