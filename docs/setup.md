@@ -41,9 +41,12 @@ platform variants. This repository's primary target is Arch Linux.
 A new graphical host needs two tracked files, named after its `hostname`, before the
 graphical-config phase. `./setup.sh --check` does not report either as missing.
 
-- `niri/host-<hostname>.kdl`: outputs and other machine-specific niri settings. The
-  phase selects it through `~/.local/state/niri/host.kdl` and fails without it. Start
-  from [host-europa.kdl](../niri/host-europa.kdl).
+- `niri/host-<hostname>.kdl`: machine-specific niri settings such as startup commands,
+  GPU environment and lid switches. The phase selects it through
+  `~/.local/state/niri/host.kdl` and fails without it. Start from
+  [host-titan.kdl](../niri/host-titan.kdl) for a desktop or
+  [host-europa.kdl](../niri/host-europa.kdl) for a laptop; the latter switches the
+  built-in display off when an external one is attached.
 - `kitty/<hostname>.conf`: selects the OS overrides and sets the font size. Without
   it kitty starts with neither. Start from [titan.conf](../kitty/titan.conf).
 
