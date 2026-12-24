@@ -40,14 +40,6 @@ glass.saturation: 1
 glass.inactive.saturation: 1
 glass.iridescence: 0.8
 glass.inactive.iridescence: 0.28
-glass.aurora: 0
-glass.inactive.aurora: 0
-glass.auroraDriftHz: 4
-glass.inactive.auroraDriftHz: 4
-glass.auroraColorA: "#3dffb0"
-glass.inactive.auroraColorA: "#3dffb0"
-glass.auroraColorB: "#7a5cff"
-glass.inactive.auroraColorB: "#7a5cff"
 glass.reflection: 0.6
 glass.inactive.reflection: 0.6
 glass.edgeHighlight: 0
@@ -61,7 +53,6 @@ glass.bypass.tint: false
 glass.bypass.saturation: true
 glass.bypass.noise: false
 glass.bypass.iridescence: false
-glass.bypass.aurora: true
 glass.bypass.reflection: true
 glass.bypass.edgeHighlight: true
 glass.ring.focus: true
@@ -98,6 +89,4 @@ _wallpapers:
     glass.inactive.thickness: 97.5
     glass.iridescence: 0.05
     glass.inactive.iridescence: 0.07
-    glass.inactive.aurora: 0.28
-    glass.inactive.auroraDriftHz: 12
     glass.bypass.iridescence: true
