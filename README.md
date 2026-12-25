@@ -6,7 +6,7 @@ Personal Arch Linux configuration for the owner's workstations and headless host
 Authority: `docs/setup.md`, `docs/development.md`, `docs/desktop-themes.md`
 <!-- ops:identity end -->
 
-![Desktop screenshot: i3 on Arch Linux, March 2020](assets/screenshots/2020-03-05-i3.png)
+![Desktop screenshot: niri and Noctalia on Arch Linux, October 2026](assets/screenshots/2026-10-16-niri.png)
 
 Earlier desktops are in [assets/screenshots](assets/screenshots/).
 
