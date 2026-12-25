@@ -6,6 +6,10 @@ Personal Arch Linux configuration for the owner's workstations and headless host
 Authority: `docs/setup.md`, `docs/development.md`, `docs/desktop-themes.md`
 <!-- ops:identity end -->
 
+![Desktop screenshot: i3 on Arch Linux, March 2020](assets/screenshots/2020-03-05-i3.png)
+
+Earlier desktops are in [assets/screenshots](assets/screenshots/).
+
 ## Setup
 
 This is the owner's Arch Linux configuration, with headless and platform variants.
@@ -47,6 +51,7 @@ full verification, portable CI and its limits.
 - `shell/`, `nvim/`, `kitty/`, `ghostty/`, `git/`, `tmux.conf` — shell, editor, terminal and Git configuration; shell sources hold the alias/function catalogue.
 - `niri/`, `noctalia/`, `prism/`, `wali/`, `systemd/` — desktop configuration, per-host theme inputs and service sources.
 - `cheatsheets/` — functional command references, opened through shell helpers.
+- `assets/screenshots/` — dated desktop screenshots, named `YYYY-MM-DD-<desktop>.png`.
 - `docs/` — current subject references; `tests/` holds verification, `scripts/` the repository's gates and maintenance scripts, and `tools/` vendored shared tooling.
 
 Neovim's science-project Markdown integration installs
