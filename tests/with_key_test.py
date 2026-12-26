@@ -27,8 +27,8 @@ def store(tmp_path):
 
 @pytest.fixture
 def run(tmp_path):
-    def call(*args, **kwargs):
-        env = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}
+    def call(*args, path="/usr/bin:/bin", extra_env=None, **kwargs):
+        env = {"HOME": str(tmp_path / "home"), "PATH": path, **(extra_env or {})}
         return subprocess.run([str(WITH_KEY), *args], env=env, text=True, timeout=15,
                               capture_output=True, **({"input": ""} | kwargs))
     return call
@@ -61,7 +61,8 @@ def test_a_missing_or_empty_entry_stops_before_the_command(store, run, key):
 @pytest.mark.parametrize("args", [
     (), ("ALPHA_KEY",), ("ALPHA_KEY", "--"), ("--", "echo", "ran"), ("ALPHA_KEY", "echo", "ran"),
     ("../keys/ALPHA_KEY", "--", "echo", "ran"), ("ALPHA_KEY=../x", "--", "echo", "ran"),
-    ("--set",), ("--set", "../x"), ("--set", "A", "B"), ("--list", "A"),
+    ("alpha_key=ALPHA_KEY", "--", "echo", "ran"), ("ALPHA_KEY=alpha", "--", "echo", "ran"),
+    ("--set", "alpha"), ("--set",), ("--set", "../x"), ("--set", "A", "B"), ("--list", "A"),
 ])
 def test_malformed_calls_are_refused(store, run, args):
     result = run(*args)
@@ -118,3 +119,31 @@ def test_set_does_not_echo_a_value_typed_at_a_terminal(tmp_path):
     assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
     assert b"fake-typed" not in shown
     assert (tmp_path / "home/.config/keys/TYPED_KEY").read_text() == "fake-typed\n"
+
+
+def test_inherited_tracing_shows_no_value(store, run):
+    traced = {"SHELLOPTS": "xtrace"}
+    looked_up = run("ALPHA_KEY", "--", "true", extra_env=traced)
+    stored = run("--set", "NEW_KEY", input="fake-new\n", extra_env=traced)
+    assert (looked_up.returncode, stored.returncode) == (0, 0)
+    assert "fake" not in looked_up.stdout + looked_up.stderr + stored.stdout + stored.stderr
+
+
+def test_a_failed_replacement_keeps_the_old_value_and_no_copy(store, run, tmp_path):
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    (stubs / "mv").write_text("#!/bin/sh\nexit 22\n")
+    (stubs / "mv").chmod(0o755)
+    before = sorted(path.name for path in store.iterdir())
+    result = run("--set", "ALPHA_KEY", input="fake-new\n", path=f"{stubs}:/usr/bin:/bin")
+    assert result.returncode != 0
+    assert sorted(path.name for path in store.iterdir()) == before
+    assert (store / "ALPHA_KEY").read_text() == "fake alpha $HOME *\n"
+
+
+def test_set_refuses_a_directory_in_place_of_an_entry(store, run):
+    (store / "DIR_KEY").mkdir()
+    result = run("--set", "DIR_KEY", input="fake-new\n")
+    assert result.returncode == 1
+    assert list((store / "DIR_KEY").iterdir()) == []
+    assert not [path for path in store.iterdir() if path.name.startswith(".")]

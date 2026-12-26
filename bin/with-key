@@ -6,6 +6,8 @@
 # this keeps keys out of shells, services and logs, not away from a process that
 # reads the files.
 #
+# A caller's exported SHELLOPTS can turn tracing on, which would print the values.
+set +xv
 set -euo pipefail
 
 keys_dir="${XDG_CONFIG_HOME:-$HOME/.config}/keys"
@@ -17,6 +19,7 @@ usage: with-key NAME[=ENTRY]... -- COMMAND [ARGS...]
        with-key --list         print the stored entries, never their values
 
 NAME is the variable COMMAND receives. ENTRY is the stored key, NAME by default.
+Both are upper case.
 EOF
     exit 2
 }
@@ -26,8 +29,10 @@ fail() {
     exit 1
 }
 
+# Upper case only: this script's own variables are lower case, so none can collide.
 require_name() {
-    [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || usage
+    local LC_ALL=C
+    [[ "$1" =~ ^[A-Z][A-Z0-9_]*$ ]] || usage
 }
 
 list_entries() {
@@ -38,7 +43,7 @@ list_entries() {
 }
 
 set_entry() {
-    local entry=$1 value staged
+    local entry=$1 value
     if [[ -t 0 ]]; then
         IFS= read -rsp "Value for $entry: " value
         echo >&2
@@ -48,9 +53,14 @@ set_entry() {
     [[ -n "$value" ]] || fail "empty value; $entry is unchanged"
     [[ "$value" != *$'\n'* ]] || fail "the value has more than one line; $entry is unchanged"
 
+    [[ ! -d "$keys_dir/$entry" ]] || fail "$keys_dir/$entry is a directory"
+
     mkdir -p "$keys_dir"
     chmod 700 "$keys_dir"
+    # Global, so that the trap still sees it after this function returns.
     staged=$(mktemp "$keys_dir/.$entry.XXXXXX")
+    trap 'rm -f -- "$staged"' EXIT
+    trap 'exit 1' HUP INT TERM
     printf '%s\n' "$value" >"$staged"
     mv -f "$staged" "$keys_dir/$entry"
 }

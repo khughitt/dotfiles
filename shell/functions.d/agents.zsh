@@ -15,6 +15,11 @@ function _agent_session {
   if [[ $tool == (claude|codex|agy) && -t 0 && -t 1 ]] && (( $+commands[tint] )); then
     front=(tint --)
   fi
+  # crush/crushrc sends this key to the OpenRouter MCP server. It is read here, inside
+  # the scope, so that neither the policy check nor host-budget holds it.
+  if [[ $tool == crush ]]; then
+    front=(with-key OPENROUTER_API_KEY --)
+  fi
   case ${HOSTKIT_AGENT_SESSIONS-} in
     (''|0) command "${front[@]}" "$tool" "$@" ;;
     (1)
@@ -42,5 +47,11 @@ function claude   { _agent_session claude "$@"; }
 function codex    { _agent_session codex "$@"; }
 function agy      { _agent_session agy "$@"; }
 function pi       { _agent_session pi "$@"; }
-function opencode { _agent_session opencode "$@"; }
-function crush    { _agent_session crush "$@"; }
+
+# opencode / crush run the mid-tier models, so they pick tasks under a complexity
+# envelope: `tasks ready`/`next`/`prime` hide work rated above TASKS_MAX_COMPLEXITY
+# and unrated work. The default applies only when the variable is unset, so
+# `TASKS_MAX_COMPLEXITY=high crush` raises it and `TASKS_MAX_COMPLEXITY= crush`
+# lifts it for one session.
+function opencode { TASKS_MAX_COMPLEXITY="${TASKS_MAX_COMPLEXITY-mid}" _agent_session opencode "$@"; }
+function crush    { TASKS_MAX_COMPLEXITY="${TASKS_MAX_COMPLEXITY-mid}" _agent_session crush "$@"; }

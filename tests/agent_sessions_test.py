@@ -47,6 +47,11 @@ sys.exit(7)
     tint.write_text('#!/bin/sh\n[ "$1" = -- ] || exit 9\nshift\nexport TEST_TINT=1\nexec "$@"\n')
     tint.chmod(0o755)
 
+    keys = home / ".config/keys"
+    keys.mkdir(parents=True)
+    (keys / "OPENROUTER_API_KEY").write_text("fake-openrouter\n")
+    (bin_dir / "with-key").symlink_to(ROOT / "bin/with-key")
+
     def run(command, *args, setting="1", stdin=None, stdout=None, extra_env=None):
         env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin",
                "XDG_CONFIG_HOME": str(home / ".config"), "ZDOTDIR": str(home),
@@ -126,7 +131,7 @@ def test_disabled_route_preserves_native_codex_defaults(shell):
 def test_enrolled_agent_checks_workspace_before_budget_or_launch(shell):
     run, home, budget = shell
     directory = home / ".config/tasks"
-    directory.mkdir(parents=True)
+    directory.mkdir()
     (directory / "records-route.enrolled").write_text("1\n")
     helper = budget.with_name("ops-policy")
     helper.write_text(
@@ -295,19 +300,61 @@ def test_terminal_session_without_tint_runs_plain(shell):
     assert data["tool"] == "claude" and data["tinted"] is None and data["scoped"] == "1"
 
 
-def test_crush_gets_its_openrouter_key_and_model_envelope(tmp_path):
+@pytest.fixture
+def full_shell(tmp_path):
+    """Load every function fragment, as zshrc does, around stand-ins that report their key."""
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
     keys = home / ".config/keys"
-    keys.mkdir(parents=True)
-    bin_dir.mkdir()
+    routes = home / ".config/tasks"
+    for directory in (keys, routes, bin_dir):
+        directory.mkdir(parents=True)
+    (routes / "records-route.enrolled").write_text("1\n")
     (keys / "OPENROUTER_API_KEY").write_text("fake-openrouter\n")
     (bin_dir / "with-key").symlink_to(ROOT / "bin/with-key")
-    stub = bin_dir / "crush"
-    stub.write_text('#!/bin/sh\necho "$OPENROUTER_API_KEY|$TASKS_MAX_COMPLEXITY|$*"\n')
-    stub.chmod(0o755)
-    result = subprocess.run(
-        ["zsh", "-f", "-c", 'source "$1"; crush -y "a b"; print -r -- "after:${OPENROUTER_API_KEY-unset}"',
-         "zsh", str(ROOT / "shell/functions")],
-        env={"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "ZDOTDIR": str(home)},
-        cwd=home, text=True, timeout=15, capture_output=True)
-    assert result.stdout.splitlines() == ["fake-openrouter|mid|-y a b", "after:unset"], result.stderr
+    report = 'echo "NAME ${OPENROUTER_API_KEY-nokey} ${TASKS_MAX_COMPLEXITY-unset} $*"'
+    for name, then in {
+        "ops-policy": 'exit "${TEST_DENY-0}"', "host-budget": 'shift 2; exec "$@"',
+        "crush": "exit 7", "opencode": "exit 7",
+    }.items():
+        (bin_dir / name).write_text(f"#!/bin/sh\n{report.replace('NAME', name)}\n{then}\n")
+        (bin_dir / name).chmod(0o755)
+
+    def run(command, **extra_env):
+        return subprocess.run(
+            ["zsh", "-f", "-c", 'source "$1"; eval "$2"; s=$?; '
+             'print -r -- "after ${OPENROUTER_API_KEY-nokey}"; exit $s',
+             "zsh", str(ROOT / "shell/functions"), command],
+            env={"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "ZDOTDIR": str(home),
+                 "HOSTKIT_AGENT_SESSIONS": "1", **extra_env},
+            cwd=home, text=True, timeout=15, capture_output=True)
+    return run
+
+
+def test_only_crush_itself_gets_its_key_inside_the_admitted_scope(full_shell):
+    result = full_shell("crush -y 'a b'")
+    assert result.returncode == 7, result.stderr
+    policy, budget, crush, after = result.stdout.splitlines()
+    assert policy.startswith("ops-policy nokey") and policy.endswith("crush -y a b")
+    assert budget == "host-budget nokey mid session -- with-key OPENROUTER_API_KEY -- crush -y a b"
+    assert crush == "crush fake-openrouter mid -y a b"
+    assert after == "after nokey"
+
+
+@pytest.mark.parametrize("tool", ["crush", "opencode"])
+def test_a_denied_mid_tier_session_never_launches(full_shell, tool):
+    result = full_shell(tool, TEST_DENY="1")
+    assert result.returncode == 1
+    assert [line.split()[0] for line in result.stdout.splitlines()] == ["ops-policy", "after"]
+
+
+def test_opencode_is_scoped_without_a_key(full_shell):
+    result = full_shell("opencode run", TASKS_MAX_COMPLEXITY="high")
+    assert result.returncode == 7, result.stderr
+    assert result.stdout.splitlines()[-2] == "opencode nokey high run"
+    assert "host-budget nokey high session -- opencode run" in result.stdout
+
+
+@pytest.mark.parametrize(("value", "seen"), [("high", "high"), ("", "")])
+def test_the_callers_complexity_envelope_wins(full_shell, value, seen):
+    result = full_shell("crush", TASKS_MAX_COMPLEXITY=value)
+    assert f"crush fake-openrouter {seen} " in result.stdout

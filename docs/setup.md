@@ -177,7 +177,9 @@ with-key ANTHROPIC_API_KEY=ANTHROPIC_API_KEY_PERSONAL -- …
 ```
 
 `NAME=ENTRY` picks between accounts that share a variable name. A missing or empty
-entry stops before the command runs. The `crush` shell function asks for its own key.
+entry stops before the command runs. Names are upper case. The command also keeps
+whatever its caller exported. The `crush` shell function asks for its own key, inside
+the agent scope and after the workspace check.
 The files are plain text readable by your user, so an unattended job needs no unlock;
 they are not protection from a process running as you.
 
