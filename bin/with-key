@@ -6,8 +6,9 @@
 # this keeps keys out of shells, services and logs, not away from a process that
 # reads the files.
 #
-# A caller's exported SHELLOPTS can turn tracing on, which would print the values.
-set +xv
+# A caller's exported SHELLOPTS can turn on tracing, which would print the values, or
+# allexport, which would hand them to every tool this runs.
+set +xva
 set -euo pipefail
 
 keys_dir="${XDG_CONFIG_HOME:-$HOME/.config}/keys"
@@ -40,15 +41,22 @@ list_entries() {
     for file in "$keys_dir"/*; do
         [[ ! -f "$file" ]] || printf '%s\n' "${file##*/}"
     done
+    for file in "$keys_dir"/.[A-Z]*.??????; do
+        [[ ! -f "$file" ]] || echo "with-key: a --set was killed and left a copy: $file" >&2
+    done
 }
 
 set_entry() {
-    local entry=$1 value
+    local entry=$1
+    # A local takes over the export mark of a variable that the caller exported.
+    local +x value
     if [[ -t 0 ]]; then
         IFS= read -rsp "Value for $entry: " value
         echo >&2
     else
-        value=$(cat)
+        # Reads up to a NUL, which Bash would otherwise drop from the value.
+        ! IFS= read -r -d '' value || fail "the value holds a NUL byte; $entry is unchanged"
+        while [[ "$value" == *$'\n' ]]; do value=${value%$'\n'}; done
     fi
     [[ -n "$value" ]] || fail "empty value; $entry is unchanged"
     [[ "$value" != *$'\n'* ]] || fail "the value has more than one line; $entry is unchanged"
@@ -56,6 +64,8 @@ set_entry() {
     [[ ! -d "$keys_dir/$entry" ]] || fail "$keys_dir/$entry is a directory"
 
     mkdir -p "$keys_dir"
+    [[ "$(cd -P -- "$keys_dir" && pwd)/" != */Dropbox/* ]] ||
+        fail "$keys_dir leads into Dropbox; $entry is unchanged"
     chmod 700 "$keys_dir"
     # Global, so that the trap still sees it after this function returns.
     staged=$(mktemp "$keys_dir/.$entry.XXXXXX")
@@ -69,7 +79,10 @@ export_key() {
     local name=$1 entry=$2 value=
     [[ ! -f "$keys_dir/$entry" ]] || value=$(<"$keys_dir/$entry")
     [[ -n "$value" ]] || fail "no value for $entry on this host; run: with-key --set $entry"
-    export "$name=$value"
+    # Bash's own variables: a read-only one ends the shell, so try in a subshell, and
+    # one that rejects the value prints it, so drop that message.
+    (export "$name=$value") 2>/dev/null || fail "$name cannot be set"
+    export "$name=$value" 2>/dev/null
 }
 
 case "${1-}" in

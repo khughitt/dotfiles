@@ -186,6 +186,7 @@ they are not protection from a process running as you.
 Private shell fragments export only the free lookup keys `NCBI_API_KEY`,
 `ADS_DEV_KEY` and `OPENALEX_API_KEY`. Run `with-key --set` on each host before
 removing an export: the fragments are shared through Dropbox and the store is not.
+`--set` refuses a store that leads into Dropbox.
 
 ## Services and Git policy
 

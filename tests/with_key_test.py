@@ -147,3 +147,59 @@ def test_set_refuses_a_directory_in_place_of_an_entry(store, run):
     assert result.returncode == 1
     assert list((store / "DIR_KEY").iterdir()) == []
     assert not [path for path in store.iterdir() if path.name.startswith(".")]
+
+
+@pytest.mark.parametrize("extra_env", [{"value": "exported"}, {"SHELLOPTS": "allexport"}])
+def test_set_hides_the_value_from_the_tools_it_runs(run, tmp_path, extra_env):
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for tool in ("mkdir", "chmod", "mktemp", "mv"):
+        (stubs / tool).write_text(
+            f"#!/bin/sh\nif env | grep -q fake-new; then echo {tool} >>'{tmp_path}/seen'; fi\n"
+            f"echo {tool} >>'{tmp_path}/ran'\nexec /usr/bin/{tool} \"$@\"\n")
+        (stubs / tool).chmod(0o755)
+    result = run("--set", "NEW_KEY", input="fake-new\n", path=f"{stubs}:/usr/bin:/bin",
+                 extra_env=extra_env)
+    assert result.returncode == 0, result.stderr
+    assert set((tmp_path / "ran").read_text().split()) == {"mkdir", "chmod", "mktemp", "mv"}
+    assert not (tmp_path / "seen").exists()
+
+
+@pytest.mark.parametrize("name", ["LC_ALL", "BASH_COMPAT", "BASH_XTRACEFD", "UID"])
+def test_a_name_that_bash_interprets_shows_no_value(store, run, name):
+    result = run(f"{name}=ALPHA_KEY", "BETA_KEY=BETA_KEY_WORK", "--", "/bin/true")
+    assert "fake" not in result.stdout + result.stderr
+
+
+def test_a_name_that_bash_keeps_for_itself_stops_before_the_command(store, run):
+    result = run("UID=ALPHA_KEY", "--", "echo", "ran")
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "UID" in result.stderr
+
+
+def test_set_refuses_a_value_with_a_nul(store, run):
+    result = run("--set", "ALPHA_KEY", input="fake-one\0fake-two\n")
+    assert result.returncode == 1
+    assert "fake" not in result.stderr
+    assert (store / "ALPHA_KEY").read_text() == "fake alpha $HOME *\n"
+
+
+@pytest.mark.parametrize("link", [".config/keys", ".config"])
+def test_set_refuses_a_store_that_leads_into_dropbox(run, tmp_path, link):
+    synced = tmp_path / "Dropbox/shared"
+    synced.mkdir(parents=True)
+    synced.chmod(0o755)
+    (tmp_path / "home" / link).parent.mkdir(parents=True)
+    (tmp_path / "home" / link).symlink_to(synced)
+    result = run("--set", "NEW_KEY", input="fake-new\n")
+    assert result.returncode == 1 and "Dropbox" in result.stderr
+    assert stat.S_IMODE(synced.stat().st_mode) == 0o755
+    assert [path for path in synced.rglob("*") if path.is_file()] == []
+
+
+def test_list_names_a_copy_left_by_a_killed_set(store, run):
+    (store / ".ALPHA_KEY.a1B2c3").write_text("fake-old\n")
+    result = run("--list")
+    assert result.returncode == 0
+    assert result.stdout.split() == ["ALPHA_KEY", "BETA_KEY_WORK", "EMPTY_KEY"]
+    assert str(store / ".ALPHA_KEY.a1B2c3") in result.stderr and "fake" not in result.stderr
