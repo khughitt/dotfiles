@@ -203,3 +203,23 @@ def test_list_names_a_copy_left_by_a_killed_set(store, run):
     assert result.returncode == 0
     assert result.stdout.split() == ["ALPHA_KEY", "BETA_KEY_WORK", "EMPTY_KEY"]
     assert str(store / ".ALPHA_KEY.a1B2c3") in result.stderr and "fake" not in result.stderr
+
+
+def test_set_refuses_a_linked_or_unreadable_store(run, tmp_path):
+    other = tmp_path / "Dropbox/other"
+    other.mkdir(parents=True)
+    keys = tmp_path / "home/.config/keys"
+    keys.parent.mkdir(parents=True)
+    keys.symlink_to(other)
+    for mode in (0o755, 0o600):
+        other.chmod(mode)
+        assert run("--set", "NEW_KEY", input="fake-new\n").returncode == 1
+        assert stat.S_IMODE(other.stat().st_mode) == mode
+    other.chmod(0o700)
+    plain = tmp_path / "plain"
+    plain.mkdir(mode=0o755)
+    keys.unlink()
+    keys.symlink_to(plain)
+    assert run("--set", "NEW_KEY", input="fake-new\n").returncode == 1
+    assert stat.S_IMODE(plain.stat().st_mode) == 0o755
+    assert [*other.iterdir(), *plain.iterdir()] == []

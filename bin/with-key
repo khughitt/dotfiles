@@ -63,9 +63,11 @@ set_entry() {
 
     [[ ! -d "$keys_dir/$entry" ]] || fail "$keys_dir/$entry is a directory"
 
+    [[ ! -L "$keys_dir" ]] || fail "$keys_dir is a link, not a folder outside Dropbox"
     mkdir -p "$keys_dir"
-    [[ "$(cd -P -- "$keys_dir" && pwd)/" != */Dropbox/* ]] ||
-        fail "$keys_dir leads into Dropbox; $entry is unchanged"
+    local real
+    real=$(cd -P -- "$keys_dir" && pwd) || fail "cannot open $keys_dir; $entry is unchanged"
+    [[ "$real/" != */Dropbox/* ]] || fail "$keys_dir leads into Dropbox; $entry is unchanged"
     chmod 700 "$keys_dir"
     # Global, so that the trap still sees it after this function returns.
     staged=$(mktemp "$keys_dir/.$entry.XXXXXX")
