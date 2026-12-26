@@ -293,3 +293,21 @@ def test_terminal_session_without_tint_runs_plain(shell):
     (home.parent / "bin" / "tint").unlink()
     data = run_on_terminal(shell, "claude")
     assert data["tool"] == "claude" and data["tinted"] is None and data["scoped"] == "1"
+
+
+def test_crush_gets_its_openrouter_key_and_model_envelope(tmp_path):
+    home, bin_dir = tmp_path / "home", tmp_path / "bin"
+    keys = home / ".config/keys"
+    keys.mkdir(parents=True)
+    bin_dir.mkdir()
+    (keys / "OPENROUTER_API_KEY").write_text("fake-openrouter\n")
+    (bin_dir / "with-key").symlink_to(ROOT / "bin/with-key")
+    stub = bin_dir / "crush"
+    stub.write_text('#!/bin/sh\necho "$OPENROUTER_API_KEY|$TASKS_MAX_COMPLEXITY|$*"\n')
+    stub.chmod(0o755)
+    result = subprocess.run(
+        ["zsh", "-f", "-c", 'source "$1"; crush -y "a b"; print -r -- "after:${OPENROUTER_API_KEY-unset}"',
+         "zsh", str(ROOT / "shell/functions")],
+        env={"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "ZDOTDIR": str(home)},
+        cwd=home, text=True, timeout=15, capture_output=True)
+    assert result.stdout.splitlines() == ["fake-openrouter|mid|-y a b", "after:unset"], result.stderr

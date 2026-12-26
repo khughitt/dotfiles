@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+#
+# Run one command with named API keys, so that no other process holds them.
+#
+# Each key is a file in ~/.config/keys, on this host only. The files are plain text:
+# this keeps keys out of shells, services and logs, not away from a process that
+# reads the files.
+#
+set -euo pipefail
+
+keys_dir="${XDG_CONFIG_HOME:-$HOME/.config}/keys"
+
+usage() {
+    cat >&2 <<'EOF'
+usage: with-key NAME[=ENTRY]... -- COMMAND [ARGS...]
+       with-key --set ENTRY    store a value, typed at a hidden prompt or piped in
+       with-key --list         print the stored entries, never their values
+
+NAME is the variable COMMAND receives. ENTRY is the stored key, NAME by default.
+EOF
+    exit 2
+}
+
+fail() {
+    echo "with-key: $1" >&2
+    exit 1
+}
+
+require_name() {
+    [[ "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || usage
+}
+
+list_entries() {
+    local file
+    for file in "$keys_dir"/*; do
+        [[ ! -f "$file" ]] || printf '%s\n' "${file##*/}"
+    done
+}
+
+set_entry() {
+    local entry=$1 value staged
+    if [[ -t 0 ]]; then
+        IFS= read -rsp "Value for $entry: " value
+        echo >&2
+    else
+        value=$(cat)
+    fi
+    [[ -n "$value" ]] || fail "empty value; $entry is unchanged"
+    [[ "$value" != *$'\n'* ]] || fail "the value has more than one line; $entry is unchanged"
+
+    mkdir -p "$keys_dir"
+    chmod 700 "$keys_dir"
+    staged=$(mktemp "$keys_dir/.$entry.XXXXXX")
+    printf '%s\n' "$value" >"$staged"
+    mv -f "$staged" "$keys_dir/$entry"
+}
+
+export_key() {
+    local name=$1 entry=$2 value=
+    [[ ! -f "$keys_dir/$entry" ]] || value=$(<"$keys_dir/$entry")
+    [[ -n "$value" ]] || fail "no value for $entry on this host; run: with-key --set $entry"
+    export "$name=$value"
+}
+
+case "${1-}" in
+    --list)
+        (($# == 1)) || usage
+        list_entries
+        exit
+        ;;
+    --set)
+        (($# == 2)) || usage
+        require_name "$2"
+        set_entry "$2"
+        exit
+        ;;
+esac
+
+keys=0
+for arg in "$@"; do
+    [[ "$arg" != -- ]] || break
+    require_name "${arg%%=*}"
+    require_name "${arg#*=}"
+    keys=$((keys + 1))
+done
+# Without a -- every argument counted as a key, so no command is left.
+((keys > 0 && $# > keys + 1)) || usage
+
+while [[ "$1" != -- ]]; do
+    export_key "${1%%=*}" "${1#*=}"
+    shift
+done
+shift
+exec "$@"

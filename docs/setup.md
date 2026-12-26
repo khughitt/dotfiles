@@ -161,6 +161,30 @@ storage. Native Git-index rules and existing-index migration are covered by
 credentials and host-specific prerequisites are reproduced separately, never
 copied into tracked docs.
 
+### API keys
+
+An exported key reaches far more than its tool: niri's session imports the login
+shell's environment into every user service, Codex writes it into its shell
+snapshots, and `claude -p` bills `ANTHROPIC_API_KEY` in place of the subscription
+sign-in. Keys therefore live in `~/.config/keys/`, one file per key, on each host
+and outside Dropbox, and [`with-key`](../bin/with-key) hands them to one command:
+
+```sh
+with-key --set OPENROUTER_API_KEY        # hidden prompt, or a pipe
+with-key --list                          # names only
+with-key OPENROUTER_API_KEY -- forge …   # only this command gets the key
+with-key ANTHROPIC_API_KEY=ANTHROPIC_API_KEY_PERSONAL -- …
+```
+
+`NAME=ENTRY` picks between accounts that share a variable name. A missing or empty
+entry stops before the command runs. The `crush` shell function asks for its own key.
+The files are plain text readable by your user, so an unattended job needs no unlock;
+they are not protection from a process running as you.
+
+Private shell fragments export only the free lookup keys `NCBI_API_KEY`,
+`ADS_DEV_KEY` and `OPENALEX_API_KEY`. Run `with-key --set` on each host before
+removing an export: the fragments are shared through Dropbox and the store is not.
+
 ## Services and Git policy
 
 `./setup.sh --link-only --headless --only systemd --enable-user-timers` enables

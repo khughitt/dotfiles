@@ -185,6 +185,7 @@ function opencode {
   TASKS_MAX_COMPLEXITY="${TASKS_MAX_COMPLEXITY-mid}" command opencode "$@"
 }
 
+# crush/crushrc sends OPENROUTER_API_KEY to the OpenRouter MCP server.
 function crush {
-  TASKS_MAX_COMPLEXITY="${TASKS_MAX_COMPLEXITY-mid}" command crush "$@"
+  TASKS_MAX_COMPLEXITY="${TASKS_MAX_COMPLEXITY-mid}" with-key OPENROUTER_API_KEY -- crush "$@"
 }

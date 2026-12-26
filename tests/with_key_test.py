@@ -1,0 +1,120 @@
+"""Exercise with-key against a throwaway store holding fake values."""
+
+import json
+import os
+import pty
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+WITH_KEY = ROOT / "bin/with-key"
+SHOW_ENV = "import json, os, sys; print(json.dumps([dict(os.environ), sys.argv[1:]]))"
+
+
+@pytest.fixture
+def store(tmp_path):
+    keys = tmp_path / "home/.config/keys"
+    keys.mkdir(parents=True)
+    (keys / "ALPHA_KEY").write_text("fake alpha $HOME *\n")
+    (keys / "BETA_KEY_WORK").write_text("fake-beta-work\n")
+    (keys / "EMPTY_KEY").write_text("\n")
+    return keys
+
+
+@pytest.fixture
+def run(tmp_path):
+    def call(*args, **kwargs):
+        env = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}
+        return subprocess.run([str(WITH_KEY), *args], env=env, text=True, timeout=15,
+                              capture_output=True, **({"input": ""} | kwargs))
+    return call
+
+
+def test_the_command_gets_only_the_named_keys(store, run):
+    result = run("ALPHA_KEY", "BETA_KEY=BETA_KEY_WORK", "--", sys.executable, "-c", SHOW_ENV,
+                 "a b", "--", "$HOME")
+    assert result.returncode == 0, result.stderr
+    env, argv = json.loads(result.stdout)
+    assert env["ALPHA_KEY"] == "fake alpha $HOME *"
+    assert env["BETA_KEY"] == "fake-beta-work"
+    assert "BETA_KEY_WORK" not in env and "EMPTY_KEY" not in env
+    assert argv == ["a b", "--", "$HOME"]
+
+
+def test_the_commands_exit_status_is_returned(store, run):
+    assert run("ALPHA_KEY", "--", "sh", "-c", "exit 7").returncode == 7
+
+
+@pytest.mark.parametrize("key", ["MISSING_KEY", "EMPTY_KEY", "ALPHA_KEY=MISSING_KEY"])
+def test_a_missing_or_empty_entry_stops_before_the_command(store, run, key):
+    result = run("ALPHA_KEY", key, "--", "echo", "ran")
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert f"with-key --set {key.split('=')[-1]}" in result.stderr
+    assert "fake" not in result.stderr
+
+
+@pytest.mark.parametrize("args", [
+    (), ("ALPHA_KEY",), ("ALPHA_KEY", "--"), ("--", "echo", "ran"), ("ALPHA_KEY", "echo", "ran"),
+    ("../keys/ALPHA_KEY", "--", "echo", "ran"), ("ALPHA_KEY=../x", "--", "echo", "ran"),
+    ("--set",), ("--set", "../x"), ("--set", "A", "B"), ("--list", "A"),
+])
+def test_malformed_calls_are_refused(store, run, args):
+    result = run(*args)
+    assert result.returncode == 2
+    assert result.stdout == ""
+
+
+def test_list_prints_names_only(store, run):
+    result = run("--list")
+    assert result.returncode == 0
+    assert result.stdout.split() == ["ALPHA_KEY", "BETA_KEY_WORK", "EMPTY_KEY"]
+
+
+def test_list_without_a_store_is_empty(run):
+    result = run("--list")
+    assert (result.returncode, result.stdout) == (0, "")
+
+
+def test_set_creates_a_private_store_and_replaces_a_value(tmp_path, run):
+    for value in ("fake-one", "fake two"):
+        result = run("--set", "NEW_KEY", input=value + "\n")
+        assert result.returncode == 0, result.stderr
+        assert value not in result.stdout + result.stderr
+    entry = tmp_path / "home/.config/keys/NEW_KEY"
+    assert entry.read_text() == "fake two\n"
+    assert stat.S_IMODE(entry.stat().st_mode) == 0o600
+    assert stat.S_IMODE(entry.parent.stat().st_mode) == 0o700
+    assert [path.name for path in entry.parent.iterdir()] == ["NEW_KEY"]
+
+
+@pytest.mark.parametrize("value", ["", "\n", "fake-one\nfake-two\n"])
+def test_set_refuses_an_empty_or_multiline_value(store, run, value):
+    result = run("--set", "ALPHA_KEY", input=value)
+    assert result.returncode == 1
+    assert "fake" not in result.stderr
+    assert (store / "ALPHA_KEY").read_text() == "fake alpha $HOME *\n"
+
+
+def test_set_does_not_echo_a_value_typed_at_a_terminal(tmp_path):
+    env = {"HOME": str(tmp_path / "home"), "PATH": "/usr/bin:/bin"}
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.execve(WITH_KEY, [str(WITH_KEY), "--set", "TYPED_KEY"], env)
+    shown = b""
+    while b"TYPED_KEY: " not in shown:
+        shown += os.read(terminal, 1024)
+    os.write(terminal, b"fake-typed\n")
+    try:
+        while chunk := os.read(terminal, 1024):
+            shown += chunk
+    except OSError:
+        pass
+    os.close(terminal)
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+    assert b"fake-typed" not in shown
+    assert (tmp_path / "home/.config/keys/TYPED_KEY").read_text() == "fake-typed\n"
