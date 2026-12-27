@@ -32,6 +32,7 @@ chmod +x "$home/.tmux/plugins/tpm/tpm"
   print -r -- 'setopt no_prompt_cr no_prompt_sp prompt_subst extended_glob auto_cd'
   print -r -- 'typeset -i n=0; precmd() { print; (( ++n )) }'
   print -r -- "PROMPT=\$'path\\n\$n> '"
+  print -r -- 'redraw_prompt() { zle reset-prompt }; zle -N redraw_prompt; bindkey "^X" redraw_prompt'
 } >"$home/.zshrc"
 cp "$home/.zshrc" "$tmp/unmarked.zshrc"
 {
@@ -57,10 +58,12 @@ drain() {
 await_prompt() {
   local -i tries=0
   local screen
+  local -a lines
   while (( tries++ < 100 )); do
     drain
     screen=$(tm capture-pane -p)
-    [[ ${${(f)screen}[-1]} == "$1>"* ]] && return 0
+    lines=("${(@f)screen}")
+    [[ ${lines[-1]} == "$1>"* ]] && return 0
     sleep 0.1
   done
   fail "timed out waiting for prompt $1; screen: ${(qqqq)screen}"
@@ -111,12 +114,18 @@ check_copy() {
   check_press "$1" "$2"
 }
 
-# Presses Alt-y where there is nothing to copy: the newest buffer must survive.
+# Presses Alt-y where there is nothing to copy: the newest buffer and clipboard must survive.
 check_refused() {
+  local label=$1 expect_msg=${2:-0}
   press
   [[ $(tm show-buffer) == untouched ]] ||
-    fail "$1: copied $(tm show-buffer)"
-  [[ $(tm display-message -p '#{pane_in_mode}') == 0 ]] || fail "$1: left in copy mode"
+    fail "$label: copied $(tm show-buffer)"
+  [[ $seen != *"]52;"* ]] || fail "$label: wrote to the clipboard"
+  [[ $(tm display-message -p '#{pane_in_mode}') == 0 ]] || fail "$label: left in copy mode"
+  if (( expect_msg )); then
+    [[ $seen == *"no finished command output to copy"* ]] ||
+      fail "$label: missing refusal message; client saw: ${(qqqq)seen}"
+  fi
 }
 
 open_pane
@@ -146,7 +155,74 @@ check_press 'copy mode entered mid-command' $'A1\nA2'
 run true
 check_refused 'command without output'
 run clear
-check_refused 'cleared screen'
+check_refused 'cleared screen' 1
+
+# Partial clear keeping scrollback: must refuse with the message instead of copying older output.
+run 'echo old_before_clear_x'
+run 'clear -x'
+check_refused 'clear -x with earlier output in scrollback' 1
+
+# Extra prompt redraws after clear -x must still refuse (in-place zle reset-prompt, Ctrl-L, PS2).
+tm send-keys C-x
+sleep 0.2
+check_refused 'clear -x then zle reset-prompt' 1
+tm send-keys C-l
+sleep 0.2
+check_refused 'clear -x then Ctrl-L' 1
+tm send-keys 'echo x \' Enter
+sleep 0.2
+check_refused 'clear -x then PS2' 1
+tm send-keys C-c
+await_prompt $(( ++prompt ))
+
+# Scrolled-back copy mode after clear -x must still refuse without overwriting buffer or clipboard.
+tm copy-mode \; send-keys -X -N 5 scroll-up
+check_refused 'scrolled back after clear -x' 1
+
+# Recovery: a normal command after clear -x copies cleanly.
+check_copy 'echo after_clear_x' 'after_clear_x'
+
+# Ordinary interactive states without a new command must keep copying the last output (F1).
+tm send-keys C-x
+sleep 0.2
+check_press 'zle reset-prompt redraw' 'after_clear_x'
+tm send-keys 'echo hi \' Enter
+sleep 0.2
+check_press 'PS2 multiline continuation' 'after_clear_x'
+tm send-keys C-c
+await_prompt $(( ++prompt ))
+check_press 'Ctrl-C at prompt' 'after_clear_x'
+tm send-keys C-l
+sleep 0.2
+check_press 'Ctrl-L screen clear at prompt' 'after_clear_x'
+tm send-keys Enter
+await_prompt $(( ++prompt ))
+check_press 'bare Enter at empty prompt' 'after_clear_x'
+
+# Background command in another pane must not disturb the active pane's prompt counter.
+bg_pane=$(tm split-window -d -P -F '#{pane_id}')
+sleep 0.5
+tm send-keys -t "$bg_pane" 'echo bg_other' Enter
+sleep 0.4
+check_press 'after background pane command' 'after_clear_x'
+tm kill-pane -t "$bg_pane"
+
+# Direct ESC[2J ESC[H (without ESC[3J) with earlier output in scrollback.
+run "printf '\\033[2J\\033[H'"
+check_refused 'ESC[2J ESC[H with earlier output in scrollback' 1
+
+# Earlier output already scrolled into history (multi-screen) before clear -x.
+run 'seq 1 30'
+run 'clear -x'
+check_refused 'clear -x with multi-screen scrollback' 1
+
+# Long wrapped live input scrolling the live prompt into history must still copy (F2).
+run 'seq 1 200'
+tm send-keys -l "$(printf '%02000d' 0)"
+sleep 0.3
+check_press 'wrapped live input scrolling live prompt into history' "$(seq 1 200)"
+tm send-keys C-c
+await_prompt $(( ++prompt ))
 
 # The marks are all that is enabled: kitty's cursor, title and cwd features stay off.
 [[ $(tm display-message -p '#{cursor_shape}') == default ]] || fail 'cursor shape changed'
@@ -154,14 +230,29 @@ check_refused 'cleared screen'
 
 tm send-keys 'echo started; sleep 2' Enter
 sleep 0.7
-check_refused 'running command'
+check_refused 'running command' 1
 await_prompt $(( ++prompt ))
+
+# Single-line prompt without precmd blank line: normal copy works, true and clear -x refuse.
+{
+  print -r -- 'setopt no_prompt_cr no_prompt_sp prompt_subst'
+  print -r -- 'typeset -i n=0; precmd() { (( ++n )) }'
+  print -r -- "PROMPT='\$n> '"
+  sed -n '/^_ksi=/,/^unset _ksi$/p' "$repo_root/zshrc"
+} >"$home/.zshrc"
+open_pane
+check_copy 'echo single_ok' 'single_ok'
+run true
+check_refused 'single-line prompt command without output' 1
+run 'echo single_before_clear_x'
+run 'clear -x'
+check_refused 'single-line prompt clear -x' 1
 
 # A shell without prompt marks, such as one opened before they were enabled.
 mv "$tmp/unmarked.zshrc" "$home/.zshrc"
 open_pane
 tm send-keys 'echo one' Enter
 await_prompt 2
-check_refused 'unmarked shell'
+check_refused 'unmarked shell' 1
 
 print -- 'tmux copy output tests passed'
