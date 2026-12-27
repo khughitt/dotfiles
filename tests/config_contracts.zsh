@@ -327,4 +327,11 @@ test_zshenv_omits_retired_rofi_proj_dir() {
     fail "sourcing zshenv failed or defined retired ROFI_PROJ_DIR: ${output}"
 }
 
+test_niri_config_omits_retired_fcitx_env() {
+  local niri="${repo_root}/niri/config.kdl"
+
+  ! rg -qi 'GTK_IM_MODULE|QT_IM_MODULE|XMODIFIERS|fcitx' "$niri" || \
+    fail "niri/config.kdl still sets retired fcitx input-method variables"
+}
+
 run_suite_cases "${0:A}" "config contract tests" "$@"

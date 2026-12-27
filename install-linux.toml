@@ -6,7 +6,6 @@ include = [
 
 [links]
 "$XDG_CONFIG_HOME/hostkit/git-index-retention.json" = "config/hostkit/git-index-retention.json"
-"$XDG_CONFIG_HOME/fcitx" = "fcitx"
 "$XDG_CONFIG_HOME/mimeapps.list" = "mimeapps.list"
 "~/.local/share/mime/packages" = "mime"
 "~/.local/share/dbus-1/services/org.freedesktop.secrets.service" = "local/share/dbus-1/services/org.freedesktop.secrets.service"
@@ -37,3 +36,6 @@ include = [
 "$XDG_CONFIG_HOME/systemd/user/records-pack.timer" = "systemd/user/records-pack.timer"
 "$XDG_CONFIG_HOME/systemd/user/systemd-failed-watch.service" = "systemd/user/systemd-failed-watch.service"
 "$XDG_CONFIG_HOME/systemd/user/systemd-failed-watch.timer" = "systemd/user/systemd-failed-watch.timer"
+
+[retired]
+"$XDG_CONFIG_HOME/fcitx" = "fcitx"

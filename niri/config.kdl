@@ -13,9 +13,6 @@ environment {
     QT_WAYLAND_DISABLE_WINDOWDECORATION "1"
     GDK_BACKEND "wayland"
     MOZ_ENABLE_WAYLAND "1"
-    GTK_IM_MODULE "fcitx"
-    QT_IM_MODULE "fcitx"
-    XMODIFIERS "@im=fcitx"
     _JAVA_AWT_WM_NONREPARENTING "1"
 }
 

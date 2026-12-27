@@ -2841,6 +2841,8 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
   [[ ! -e "$fixture/familiar/themes/../nonexistent" ]]
   [[ -d "$fixture/familiar/themes" ]] || \
     fail "phase did not create every declared directory"
+  [[ ! -e "$fixture/fcitx" ]] || \
+    fail "phase created retired fcitx directory"
 
   # idempotent: a second run marks nothing again
   output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
@@ -2867,16 +2869,16 @@ test_setup_dropbox_ignore_phase_dry_run_writes_nothing() {
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   fixture="${tmp}/repo"
-  mkdir -p "$fixture/lib" "$fixture/fcitx/dbus" "${tmp}/home/.dropbox" "${tmp}/config"
+  mkdir -p "$fixture/lib" "$fixture/familiar/themes" "${tmp}/home/.dropbox" "${tmp}/config"
   cp "${repo_root}/setup.sh" "$fixture/setup.sh"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
 
   output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --dry-run --link-only --only dropbox-ignore 2>&1) || \
     fail "dry-run dropbox-ignore phase failed: ${output}"
-  [[ "$output" == *"[DRY-RUN] attr -s com.dropbox.ignored -V 1 ${fixture}/fcitx/dbus"* ]] || \
+  [[ "$output" == *"[DRY-RUN] attr -s com.dropbox.ignored -V 1 ${fixture}/familiar/themes"* ]] || \
     fail "dry run did not describe the attr command: ${output}"
-  [[ "$(attr -q -g com.dropbox.ignored "$fixture/fcitx/dbus" 2>/dev/null)" != "1" ]] || \
+  [[ "$(attr -q -g com.dropbox.ignored "$fixture/familiar/themes" 2>/dev/null)" != "1" ]] || \
     fail "dry run marked a path"
   [[ ! -d "$fixture/crush/.crush" ]] || fail "dry run created a directory"
 }
@@ -2888,7 +2890,7 @@ test_dotfiles_health_fails_unmarked_declared_dropbox_ignore() {
   fixture="${tmp}/repo"
   # a tree with one declared path present and unmarked: what a fresh Dropbox
   # sync of the other machine's write looks like before setup.sh has run here
-  mkdir -p "$fixture/bin" "$fixture/lib" "$fixture/fcitx/dbus" \
+  mkdir -p "$fixture/bin" "$fixture/lib" "$fixture/familiar/themes" \
     "${tmp}/home/.dropbox" "${tmp}/config" "${tmp}/data"
   cp "${repo_root}/bin/dotfiles-health" "$fixture/bin/"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
@@ -2901,10 +2903,10 @@ test_dotfiles_health_fails_unmarked_declared_dropbox_ignore() {
   exit_status=$?
   set -e
   (( exit_status != 0 )) || fail "health accepted an unmarked declared path"
-  [[ "$output" == *"declared per-machine but syncing: fcitx/dbus/ (run setup.sh)"* ]] || \
+  [[ "$output" == *"declared per-machine but syncing: familiar/themes/ (run setup.sh)"* ]] || \
     fail "health did not name the unmarked declared path: ${output}"
 
-  attr -s com.dropbox.ignored -V 1 "$fixture/fcitx/dbus" >/dev/null
+  attr -s com.dropbox.ignored -V 1 "$fixture/familiar/themes" >/dev/null
   set +e
   output=$(run_fixture_command "$tmp" PATH="${tmp}/bin:$PATH" \
     "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1)
@@ -2922,7 +2924,7 @@ test_setup_dropbox_ignore_phase_skips_without_dropbox() {
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   fixture="${tmp}/repo"
-  mkdir -p "$fixture/lib" "$fixture/fcitx/dbus" "${tmp}/home/d" "${tmp}/config"
+  mkdir -p "$fixture/lib" "$fixture/familiar/themes" "${tmp}/home/d" "${tmp}/config"
   cp "${repo_root}/setup.sh" "$fixture/setup.sh"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
 
@@ -2931,7 +2933,7 @@ test_setup_dropbox_ignore_phase_skips_without_dropbox() {
     fail "dropbox-ignore phase failed without Dropbox: ${output}"
   [[ "$output" == *"[SKIPPING] Dropbox is not configured on this host"* ]] || \
     fail "phase did not say it skipped for a missing Dropbox client: ${output}"
-  [[ "$(attr -q -g com.dropbox.ignored "$fixture/fcitx/dbus" 2>/dev/null)" != "1" ]] || \
+  [[ "$(attr -q -g com.dropbox.ignored "$fixture/familiar/themes" 2>/dev/null)" != "1" ]] || \
     fail "phase marked a path without Dropbox"
   [[ ! -d "$fixture/crush/.crush" && ! -e "${tmp}/home/d/rules.dropboxignore" ]] || \
     fail "phase wrote Dropbox state without Dropbox"
@@ -2947,7 +2949,7 @@ test_dotfiles_health_skips_dropbox_checks_without_dropbox() {
   tmp=$(make_tmpdir)
   register_tmp_cleanup "$tmp"
   fixture="${tmp}/repo"
-  mkdir -p "$fixture/bin" "$fixture/lib" "$fixture/fcitx/dbus" \
+  mkdir -p "$fixture/bin" "$fixture/lib" "$fixture/familiar/themes" \
     "${tmp}/home" "${tmp}/config" "${tmp}/data"
   cp "${repo_root}/bin/dotfiles-health" "$fixture/bin/"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
@@ -3548,6 +3550,31 @@ test_setup_and_health_enforce_manifests_and_retired_configs() {
   run_setup "$tmp" --link-only --headless --only common-config >/dev/null
   [[ ! -e "${tmp}/config/snakemake" && ! -L "${tmp}/config/snakemake" ]] || \
     fail "setup did not remove retired snakemake symlink"
+
+  [[ ! -e "${tmp}/config/fcitx" && ! -L "${tmp}/config/fcitx" ]] || \
+    fail "fresh fixture should not link retired fcitx config"
+  ln -s "${repo_root}/fcitx" "${tmp}/config/fcitx"
+  set +e
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted retired fcitx symlink"
+  [[ "$output" == *"remove"$'\t'"${tmp}/config/fcitx"* ]] || \
+    fail "health did not report retired fcitx symlink: ${output}"
+
+  run_setup "$tmp" --link-only --headless --only mime >/dev/null
+  [[ ! -e "${tmp}/config/fcitx" && ! -L "${tmp}/config/fcitx" ]] || \
+    fail "setup did not remove retired fcitx symlink"
+
+  ln -s "${tmp}/foreign-fcitx" "${tmp}/config/fcitx"
+  set +e
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted foreign link at retired fcitx path"
+  [[ "$output" == *"refuse"$'\t'"${tmp}/config/fcitx"* ]] || \
+    fail "health did not refuse foreign link at retired fcitx path: ${output}"
+  rm -f "${tmp}/config/fcitx"
 
   rm -rf "${tmp}/config/lsd"
   ln -s "${repo_root}/lsd" "${tmp}/config/lsd"

@@ -84,12 +84,6 @@ DOTFILES_DROPBOX_IGNORED=(
     "crush/.crush/"
     "familiar/identities.yaml"
     "familiar/themes/"
-    "fcitx/cached_layout"
-    "fcitx/clipboard/"
-    "fcitx/data/"
-    "fcitx/dbus/"
-    "fcitx/libpinyin/"
-    "fcitx/log/"
 )
 
 # The Dropbox client creates ~/.dropbox on its first configuration. A host
