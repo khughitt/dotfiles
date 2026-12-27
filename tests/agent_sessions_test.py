@@ -229,6 +229,8 @@ def test_titan_governor_policy_names_unit_and_both_slices_and_enforces():
 def test_titan_unit_files_read_16_and_8():
     assert unit_file("agents.slice")["Slice"]["CPUQuota"] == "1600%"
     assert unit_file("jobs.slice")["Slice"]["CPUQuota"] == "800%"
+    for name in ("agents.slice", "jobs.slice"):
+        assert "CPUAccounting" not in unit_file(name)["Slice"], name
 
 
 def test_europa_uses_four_burst_workers_in_both_modes():
