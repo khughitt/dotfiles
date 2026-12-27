@@ -195,8 +195,15 @@ removing an export: the fragments are shared through Dropbox and the store is no
 ## Services and Git policy
 
 `./setup.sh --link-only --headless --only systemd --enable-user-timers` enables
-the selected maintenance timers, including Dropbox flux marking and the kernel
-gate nudge. It does **not** enable every linked unit. Mindful owns its runtime
+the selected maintenance timers, including Dropbox flux marking, the kernel
+gate nudge, and `systemd-failed-watch.timer` (which polls failed user units
+every five minutes and sends one critical desktop notification per failure
+episode, recording notified episodes under
+`${XDG_STATE_HOME:-~/.local/state}/dotfiles/systemd-failed-watch.json`; on an
+existing host without the `~/bin/systemd-failed-watch` link from `install.toml`,
+include `common-config` or `shell` too, such as
+`./setup.sh --link-only --headless --only shell,systemd --enable-user-timers`).
+It does **not** enable every linked unit. Mindful owns its runtime
 installer, six launcher links and rendered web/backup units; dotfiles setup does
 not recreate donor links. Use its [runtime rollout guide](https://github.com/mindful-dev/v6/blob/main/docs/guide/local-deployment.md)
 and preview the reviewed candidate's installer before applying it. Installing

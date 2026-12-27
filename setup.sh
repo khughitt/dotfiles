@@ -918,6 +918,7 @@ function setup_systemd_user_units() {
         run systemctl --user enable --now kernel-gate-nudge.timer
         run systemctl --user enable --now wali-rotate.timer
         run systemctl --user enable --now obs-index.timer
+        run systemctl --user enable --now systemd-failed-watch.timer
     fi
 }
 

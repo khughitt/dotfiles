@@ -1,0 +1,7 @@
+[Unit]
+Description=Alert on failed systemd user units
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/systemd-failed-watch
+TimeoutStartSec=60s
