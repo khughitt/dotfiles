@@ -68,6 +68,10 @@ These are optional:
 
 - `wali/<hostname>/config.toml`: setup skips its link when the file is absent.
 - `hosts/<hostname>/governor.toml` and `budget.toml`: see the hostkit-policy phase below.
+- `hosts/<hostname>/install.toml`: links that only this host has, in the format of the
+  other manifests. The systemd phase applies it after `install-linux.toml`, and
+  `dotfiles-health` checks it. The preflight asks for a Band checkout only when this file
+  links out of one.
 
 Setup creates `prism/<hostname>/` itself.
 
@@ -201,6 +205,10 @@ Git-index retention and convergence timers are also linked but never enabled by
 setup. Convergence requires its separately approved rollout after retention;
 health reports prepared state and rejects enabled convergence without working
 retention. Health does not claim that indexes converged.
+
+On titan, `hosts/titan/install.toml` links the units of Band's daily upkeep report and the
+`band` command. Setup never enables `band-upkeep.timer`: the report also needs a permission
+file on the host, which its own guide describes.
 
 The task-records publish, backup and pack timers are linked the same way and are
 enabled by hand on the host their units name. On that host, health fails when
