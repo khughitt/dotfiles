@@ -1,11 +1,21 @@
 [Unit]
 Description=Verify an encrypted backup of committed task records
 ConditionHost=titan
+StartLimitIntervalSec=7h
+StartLimitBurst=3
 
 [Service]
 Type=oneshot
 Environment="PATH=/usr/bin:/bin:%h/.cargo/bin:%h/.local/bin:%h/bin"
 ExecStart=%h/.cargo/bin/tasks records backup --config %E/tasks/records-backup.toml
+# Boot catch-up can start before DHCP settles; retry twice (2min then 5min)
+# and stop at StartLimitBurst=3 so deliberate refusals (such as retention-grant
+# stops) stay failed instead of looping. Three TimeoutStartSec=2h runs still
+# fit inside StartLimitIntervalSec=7h.
+Restart=on-failure
+RestartSec=2min
+RestartSteps=1
+RestartMaxDelaySec=5min
 TimeoutStartSec=2h
 TimeoutStopSec=15s
 KillMode=control-group
