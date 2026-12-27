@@ -105,7 +105,8 @@ done
 python3 -c 'import sys, tomllib; [tomllib.load(open(f, "rb")) for f in sys.argv[1:]]' \
   "${repo_root}/install.toml" \
   "${repo_root}/install-linux.toml" \
-  "${repo_root}/install-graphical.toml" || fail "manifests failed to parse as TOML"
+  "${repo_root}/install-graphical.toml" \
+  "${repo_root}"/hosts/*/install.toml || fail "manifests failed to parse as TOML"
 
 [[ ! -L "${repo_root}/bin/walictl" ]] || fail "bin/walictl must be a wrapper, not a symlink"
 relocated=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-relocated.XXXXXX")

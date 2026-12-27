@@ -1,0 +1,9 @@
+# Links that only this host has. The systemd phase of setup.sh applies this file, and
+# dotfiles-health checks it, where `hostname` names this directory (docs/setup.md).
+project_registry = "tasks"
+
+[links]
+# The daily upkeep report. Setup links its timer but never enables it.
+"$XDG_CONFIG_HOME/systemd/user/band-upkeep.service" = "ops:systemd/user/band-upkeep.service"
+"$XDG_CONFIG_HOME/systemd/user/band-upkeep.timer" = "ops:systemd/user/band-upkeep.timer"
+"~/.local/bin/band" = "band:bin/band"

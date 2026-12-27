@@ -230,7 +230,7 @@ check_manifest() {
     local bad=0
     local retention_ok=0
     local convergence_ok=0
-    name="$(basename "$manifest_path")"
+    name="${manifest_path#"${DOTS_HOME}/"}"
 
     output="$(python3 "${HOSTKIT_ROOT}/bin/hostkit-links" --check --manifest "$manifest_path" --root "${DOTS_HOME}" --home "${HOME}" 2>&1)" || rc=$?
 
@@ -419,6 +419,11 @@ check_manifest "${DOTS_HOME}/install.toml"
 if [[ "$(uname)" != "Darwin" ]]; then
     check_manifest "${DOTS_HOME}/install-linux.toml"
     check_manifest "${DOTS_HOME}/install-graphical.toml"
+    host_manifest="${DOTS_HOME}/hosts/$(hostname)/install.toml"
+    if [[ -f "$host_manifest" ]]; then
+        check_manifest "$host_manifest"
+    fi
+    unset host_manifest
 fi
 
 if packing_status=$(python3 "${DOTS_HOME}/lib/git-packing-policy.py" check "$HOME" "$DOTS_HOME" 2>&1); then

@@ -369,7 +369,7 @@ function apply_manifest() {
         return 1
     fi
 
-    if [[ "$(basename "$manifest_path")" == "install.toml" ]]; then
+    if [[ "$manifest_path" == "${DOTS_HOME}/install.toml" ]]; then
         migrate_legacy_directory_symlinks
     fi
     backup_manifest_conflicts "$manifest_path"
@@ -581,7 +581,7 @@ function setup_preflight() {
     local missing=0
     local tasks_registry="${XDG_CONFIG_HOME}/tasks/projects.toml"
     local prism_root="${PRISM_ROOT}"
-    local requirements line
+    local requirements line host_manifest band_root
 
     if [[ -f "${prism_root}/package.json" ]]; then
         preflight_check "npm" "install nodejs-npm" \
@@ -600,6 +600,14 @@ function setup_preflight() {
 
     preflight_check "hostkit checkout" "ensure ${HOSTKIT_ROOT} is synced or cloned (see ops/docs/tooling.md)" \
         test -x "${HOSTKIT_ROOT}/bin/hostkit-links" || missing=1
+
+    # Only a host whose own manifest links out of the band checkout needs one.
+    host_manifest="${DOTS_HOME}/hosts/$(hostname)/install.toml"
+    if [[ "$MACOS" != "true" && -f "$host_manifest" ]] && grep -q '"band:' "$host_manifest"; then
+        band_root="$(dotfiles_project_root band)"
+        preflight_check "band checkout" "clone band into ${band_root}, then run 'just setup' there" \
+            test -x "${band_root}/bin/band" || missing=1
+    fi
 
     # Every manifest phase runs hostkit-links, which reads its TOML manifests
     # with tomllib; older releases such as Ubuntu 22.04 ship python3 3.10.
@@ -895,7 +903,12 @@ function setup_systemd_user_units() {
     [[ "$MACOS" != "true" ]] || return 0
 
     phase "Systemd user units"
+    local host_manifest
+    host_manifest="${DOTS_HOME}/hosts/$(hostname)/install.toml"
     apply_manifest "${DOTS_HOME}/install-linux.toml"
+    if [[ -f "$host_manifest" ]]; then
+        apply_manifest "$host_manifest"
+    fi
     link_familiar_checkout
 
     if [[ "$ENABLE_USER_TIMERS" == "true" ]]; then

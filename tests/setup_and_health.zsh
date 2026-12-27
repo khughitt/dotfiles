@@ -397,8 +397,17 @@ seed_external_checkouts() {
     # ops checkout, which a test HOME does not have
     mkdir -p "${tmp}/home/d/ops/systemd/user" "${tmp}/home/d/ops/bin"
     touch "${tmp}/home/d/ops/systemd/user/obs-index.service" \
-      "${tmp}/home/d/ops/systemd/user/obs-index.timer"
+      "${tmp}/home/d/ops/systemd/user/obs-index.timer" \
+      "${tmp}/home/d/ops/systemd/user/band-upkeep.service" \
+      "${tmp}/home/d/ops/systemd/user/band-upkeep.timer"
     touch "${tmp}/home/d/ops/bin/ops-policy" "${tmp}/home/d/ops/bin/gh"
+  fi
+  if [[ "${BAND_SOURCE_PRESENT:-true}" == true ]]; then
+    # titan's own manifest links the launcher out of the band checkout
+    mkdir -p "${tmp}/home/d/band/bin"
+    printf '#!/bin/sh\ncommand -v tasks >/dev/null || exit 127\nprintf "band:%%s\\n" "$*"\n' \
+      > "${tmp}/home/d/band/bin/band"
+    chmod +x "${tmp}/home/d/band/bin/band"
   fi
   if [[ "${HOSTKIT_SOURCE_PRESENT:-true}" == true ]]; then
     mkdir -p "${tmp}/home/d/hostkit/bin" "${tmp}/home/d/hostkit/systemd/user"
@@ -679,6 +688,9 @@ ohai = "${tmp}/home/d/ohai"
 ops = "${tmp}/home/d/ops"
 look = "${tmp}/home/d/lookout"
 EOF
+    if [[ "${BAND_SOURCE_PRESENT:-true}" == true ]]; then
+      print -r -- "band = \"${tmp}/home/d/band\"" >> "$tasks_reg"
+    fi
   fi
 }
 
@@ -746,6 +758,16 @@ link_titan_hostkit_policies() {
   for policy in governor.toml budget.toml; do
     ln -s "${repo_root}/hosts/titan/${policy}" "${tmp}/config/hostkit/${policy}"
   done
+}
+
+# The links of titan's own manifest, for a health run as titan.
+link_titan_manifest() {
+  local tmp="$1" unit
+  mkdir -p "${tmp}/config/systemd/user" "${tmp}/home/.local/bin"
+  for unit in band-upkeep.service band-upkeep.timer; do
+    ln -s "${tmp}/home/d/ops/systemd/user/${unit}" "${tmp}/config/systemd/user/${unit}"
+  done
+  ln -s "${tmp}/home/d/band/bin/band" "${tmp}/home/.local/bin/band"
 }
 
 prepare_health_fixture() {
@@ -1583,6 +1605,7 @@ test_dotfiles_health_fails_wrong_prism_link_without_running_doctor() {
   mkdir -p "${tmp}/config/wali"
   ln -s "${repo_root}/wali/titan/config.toml" "${tmp}/config/wali/config.toml"
   link_titan_hostkit_policies "$tmp"
+  link_titan_manifest "$tmp"
   ln -s "${repo_root}/prism/europa" "${tmp}/config/prism"
 
   set +e
@@ -2592,6 +2615,7 @@ configure_prism_runtime() {
   mkdir -p "${tmp}/config/wali"
   ln -s "${repo_root}/wali/titan/config.toml" "${tmp}/config/wali/config.toml"
   link_titan_hostkit_policies "$tmp"
+  link_titan_manifest "$tmp"
 }
 
 test_dotfiles_health_checks_wali_config_link() {
@@ -2603,6 +2627,7 @@ test_dotfiles_health_checks_wali_config_link() {
   ln -s "${repo_root}/prism/titan" "${tmp}/config/prism"
   ln -s "${repo_root}/wali/europa/config.toml" "${tmp}/config/wali/config.toml"
   link_titan_hostkit_policies "$tmp"
+  link_titan_manifest "$tmp"
 
   set +e
   output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
@@ -3111,6 +3136,143 @@ test_setup_links_hostkit_policies_for_known_host() {
         "${repo_root}/hosts/titan/${policy}" ]] || \
       fail "expected hostkit ${policy} to point into repository"
   done
+}
+
+# titan's own manifest links the upkeep report's units and the band command. The checkouts
+# are where the tasks registry says, under ~/d or anywhere else.
+test_setup_links_the_upkeep_report_on_titan_without_enabling_it() {
+  local tmp layout root ops band output unit_path
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  for layout in ordinary relocated; do
+    root="${tmp}/${layout}"
+    mkdir -p "${root}/home" "${root}/config" "${root}/data" "${root}/bin"
+    install_retention_systemctl "$root" disabled
+    ops="${root}/home/d/ops" band="${root}/home/d/band"
+    seed_external_checkouts "$root"
+    if [[ "$layout" == relocated ]]; then
+      mkdir -p "${root}/src"
+      cp -R "$ops" "${root}/src/ops"
+      mv "$band" "${root}/src/band"
+      ops="${root}/src/ops" band="${root}/src/band"
+      sed -i -e "s|^ops = .*|ops = \"${ops}\"|" -e "s|^band = .*|band = \"${band}\"|" \
+        "${root}/config/tasks/projects.toml"
+    fi
+
+    output=$(SYSTEMCTL_LOG="${root}/systemctl.log" PRISM_TEST_HOSTNAME=titan \
+      run_setup "$root" --link-only --headless --only systemd --enable-user-timers 2>&1) || \
+      fail "${layout}: titan's systemd phase failed: ${output}"
+    [[ "$(readlink "${root}/config/systemd/user/band-upkeep.service")" == \
+        "${ops}/systemd/user/band-upkeep.service" ]] || fail "${layout}: wrong upkeep service link"
+    [[ "$(readlink "${root}/config/systemd/user/band-upkeep.timer")" == \
+        "${ops}/systemd/user/band-upkeep.timer" ]] || fail "${layout}: wrong upkeep timer link"
+    [[ "$(readlink "${root}/home/.local/bin/band")" == "${band}/bin/band" ]] || \
+      fail "${layout}: wrong band link"
+
+    # The notice's own words, run with the PATH of the ops unit.
+    mkdir -p "${root}/home/.cargo/bin"
+    printf '#!/bin/sh\n' > "${root}/home/.cargo/bin/tasks"
+    chmod +x "${root}/home/.cargo/bin/tasks"
+    unit_path="${root}/home/.cargo/bin:${root}/home/.local/bin:${root}/home/bin:/usr/local/bin:/usr/bin:/bin"
+    output=$(env -i HOME="${root}/home" PATH="$unit_path" sh -c 'band upkeep show --seen') || \
+      fail "${layout}: the linked band did not start"
+    [[ "$output" == "band:upkeep show --seen" ]] || fail "${layout}: wrong command behind band: ${output}"
+
+    rg -q -- 'enable --now obs-index.timer' "${root}/systemctl.log" || \
+      fail "${layout}: expected setup to enable the other user timers"
+    ! rg -q -- 'band-upkeep' "${root}/systemctl.log" || fail "${layout}: setup touched the upkeep timer"
+    output=$(PRISM_TEST_HOSTNAME=titan \
+      run_setup "$root" --dry-run --link-only --headless --only systemd --enable-user-timers)
+    [[ "$output" == *"enable --now obs-index.timer"* && "$output" != *"enable --now band-upkeep"* ]] || \
+      fail "${layout}: dry-run plans the wrong timers: ${output}"
+  done
+}
+
+test_health_checks_titans_own_manifest() {
+  local tmp output exit_status
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  configure_prism_runtime "$tmp"
+  rm "${tmp}/config/systemd/user/"band-upkeep.{service,timer} "${tmp}/home/.local/bin/band"
+  output=$(PRISM_TEST_HOSTNAME=titan run_setup "$tmp" --link-only --headless --only systemd 2>&1) || \
+    fail "titan's systemd phase failed: ${output}"
+
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1) || \
+    fail "health rejected titan's own links: ${output}"
+  [[ "$output" == *"[OK] manifest: hosts/titan/install.toml"* ]] || \
+    fail "health did not check titan's own manifest: ${output}"
+
+  rm "${tmp}/home/.local/bin/band"
+  set +e
+  output=$(PRISM_TEST_HOSTNAME=titan run_health "$tmp" --skip-systemd 2>&1)
+  exit_status=$?
+  set -e
+  (( exit_status != 0 )) || fail "health accepted a missing band link"
+  [[ "$output" == *"manifest hosts/titan/install.toml: create"$'\t'"~/.local/bin/band"* ]] || \
+    fail "health did not name the missing band link: ${output}"
+}
+
+test_preflight_asks_for_band_only_where_a_host_links_it() {
+  local tmp output shadow entry
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  output=$(BAND_SOURCE_PRESENT=false PRISM_TEST_HOSTNAME=titan \
+    run_setup "$tmp" --link-only --headless --only preflight 2>&1) || fail "preflight failed: ${output}"
+  [[ "$output" == *"MISSING  band checkout"* && "$output" == *"clone band into ${tmp}/home/d/band"* ]] || \
+    fail "preflight did not ask titan for the band checkout: ${output}"
+  output=$(BAND_SOURCE_PRESENT=false \
+    run_setup "$tmp" --link-only --headless --only preflight 2>&1) || fail "preflight failed: ${output}"
+  [[ "$output" != *"band checkout"* ]] || fail "preflight asked another host for the band checkout: ${output}"
+
+  # A host with a manifest of its own that has nothing from band.
+  shadow="${tmp}/repo"
+  mkdir -p "${shadow}/hosts/own-links"
+  for entry in "${repo_root}"/*(DN); do
+    [[ "${entry:t}" == hosts || "${entry:t}" == .git ]] && continue
+    ln -s "$entry" "${shadow}/${entry:t}"
+  done
+  print -- '[links]' > "${shadow}/hosts/own-links/install.toml"
+  output=$(BAND_SOURCE_PRESENT=false PRISM_TEST_HOSTNAME=own-links SETUP_ROOT="$shadow" \
+    run_setup "$tmp" --link-only --headless --only preflight 2>&1) || fail "preflight failed: ${output}"
+  [[ "$output" != *"band checkout"* ]] || fail "preflight asked for a band checkout nothing links: ${output}"
+}
+
+test_another_linux_host_needs_no_band() {
+  local tmp output link BAND_SOURCE_PRESENT=false
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  ! rg -q '^band' "${tmp}/config/tasks/projects.toml" || fail "the fixture registered band"
+  for link in config/systemd/user/band-upkeep.{service,timer} home/.local/bin/band; do
+    [[ ! -e "${tmp}/${link}" && ! -L "${tmp}/${link}" ]] || fail "setup made ${link} on another host"
+  done
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || fail "health failed without band: ${output}"
+  [[ "$output" != *band-upkeep* && "$output" != *bin/band* && "$output" != *hosts/*/install.toml* ]] || \
+    fail "health reported the upkeep links on another host: ${output}"
+}
+
+# The lsd and yazi migration belongs to the root manifest, whichever file is named install.toml.
+test_a_host_manifest_leaves_the_legacy_directory_links_alone() {
+  local tmp output name
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data" "${tmp}/legacy/lsd" "${tmp}/legacy/yazi"
+  print -r -- "kept" > "${tmp}/legacy/yazi/theme.toml"
+  for name in lsd yazi; do
+    ln -s "${tmp}/legacy/${name}" "${tmp}/config/${name}"
+  done
+  output=$(PRISM_TEST_HOSTNAME=titan run_setup "$tmp" --link-only --headless --only systemd 2>&1) || \
+    fail "titan's systemd phase failed: ${output}"
+  [[ -L "${tmp}/config/systemd/user/band-upkeep.timer" ]] || fail "the host manifest was not applied"
+  for name in lsd yazi; do
+    [[ "$(readlink "${tmp}/config/${name}")" == "${tmp}/legacy/${name}" ]] || \
+      fail "the systemd phase migrated ~/.config/${name}"
+  done
+  [[ -f "${tmp}/legacy/yazi/theme.toml" ]] || fail "the systemd phase moved the legacy yazi theme"
 }
 
 # Everything a setup run left in the test's home, config, cache and data trees,
