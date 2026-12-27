@@ -116,13 +116,45 @@ class Door:
         p = self.root / "scripts/check-hygiene"
         p.write_text(f"#!{sys.executable}\n" + EMIT.replace('name = pathlib.Path(sys.argv[0]).name', 'name = "source"'))
         p.chmod(0o755)
-        # Every nested Just invocation receives the same leaf overrides.
+        # Every nested Just invocation receives the same leaf overrides,
+        # except inspection/formatting commands that reject --set overrides in just 1.60+.
         just = shutil.which("just")
         assert just
+        self.real_just = just
         p = bindir / "just"
         p.write_text(f'''#!/bin/sh
-case "$1" in --fmt) exec {just} "$@" ;; esac
-exec {just} --set check_hygiene_cmd 'python3 tools/emit.py hygiene' \\
+skip=0
+for arg in "$@"; do
+  if [ "$skip" -gt 0 ]; then
+    skip=$((skip - 1))
+    continue
+  fi
+  case "$arg" in
+    --|--command) break ;;
+    -f|--justfile|-d|--working-directory|--color|--dotenv-filename|-F|--dotenv-path|-E|--ceiling|--chooser|--alias-style|--command-color|--cygpath|--dump-format|--evaluate-format|--group|--indentation|--jobs|--justfile-name|--list-heading|--list-prefix|--shell|--shell-arg|--tempdir|--timestamp-format|--global-fallback-justfile|--dotenv-command)
+      skip=1 ;;
+    --set)
+      skip=2 ;;
+    --fmt|--format|--fmt-files|--fmt-files=*|--format-files|--format-files=*|--list|--list=*|--summary|--show|--show=*|--dump|--groups|--variables|--usage|--usage=*|--json|--changelog|--completions|--completions=*|--man|--clean|--clean=*|--init|--edit)
+      exec {shlex.quote(just)} "$@" ;;
+    --*) ;;
+    -[!-]*)
+      rest=${{arg#-}}
+      while [ -n "$rest" ]; do
+        ch=${{rest%"${{rest#?}}"}}
+        rest=${{rest#?}}
+        case "$ch" in
+          l|s|e) exec {shlex.quote(just)} "$@" ;;
+          f|d|F|E)
+            [ -z "$rest" ] && skip=1
+            break ;;
+          c) break 2 ;;
+        esac
+      done ;;
+    *) break ;;
+  esac
+done
+exec {shlex.quote(just)} --set check_hygiene_cmd 'python3 tools/emit.py hygiene' \\
   --set check_code_cmd 'python3 tools/emit.py code' \\
   --set test_cmd 'python3 tools/emit.py test' \\
   --set portable_cmd 'python3 tools/emit.py portable' \\
@@ -458,20 +490,67 @@ def test_native_nvim_fixture_drops_caller_credentials(door):
 def test_recipe_metadata_fixture_drops_caller_credentials(door):
     door.env["PARENT_SECRET"] = "fake-caller-credential"
     metadata = door.root.parent / "metadata.jsonl"
-    code = ("import json,os;from pathlib import Path;"
+    code = ("import json,os,sys;from pathlib import Path;"
             f"p=Path({str(metadata)!r});"
             "p.open('a').write(json.dumps({'secret':os.environ.get('PARENT_SECRET'),"
-            "'home':os.environ['HOME']})+chr(10))")
+            "'home':os.environ['HOME'],'argv':sys.argv[1:]})+chr(10))")
     shim = Path(door.env["PATH"].split(":")[0]) / "just"
-    contents = (shim.read_text()
-                .replace("--set check_hygiene_cmd 'python3 tools/emit.py hygiene'", "")
-                .replace("--set test_cmd 'python3 tools/emit.py test'", ""))
-    shim.write_text(contents.replace("#!/bin/sh\n", "#!/bin/sh\npython3 -c " + shlex.quote(code) + "\n"))
+    shim.write_text(
+        "#!/bin/sh\n"
+        f"python3 -c {shlex.quote(code)} \"$@\"\n"
+        f"exec {shlex.quote(door.real_just)} \"$@\"\n"
+    )
     result = door.run(["/usr/bin/zsh", "tests/justfile.zsh"])
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [json.loads(line) for line in metadata.read_text().splitlines()]
     assert rows and all(row["secret"] is None for row in rows)
     assert all(row["home"] != door.env["HOME"] for row in rows)
+    assert any("--list" in row["argv"] for row in rows)
+    assert any("--dry-run" in row["argv"] for row in rows)
+
+
+def test_door_just_shim_omits_overrides_for_inspection_commands(door):
+    justfile = str(door.root / "justfile")
+    for args in (
+        ["--list"],
+        ["--justfile", justfile, "--summary"],
+        ["--show", "check"],
+        ["--show=check"],
+        ["--usage=check"],
+        ["--fmt-files=" + justfile, "--check"],
+        ["--dump"],
+        ["-ql"],
+        ["-ul"],
+        ["-vl"],
+        ["-qs", "check"],
+        ["-scheck"],
+        ["-qf", justfile, "--list"],
+        ["-vf", justfile, "-l"],
+        ["--cygpath", "cygpath", "--list"],
+        ["--changelog"],
+        ["--completions=zsh"],
+        ["--variables"],
+        ["--groups"],
+    ):
+        result = door.run(["just", *args])
+        assert result.returncode == 0, f"{args}: {result.stdout}{result.stderr}"
+
+    # Attached -f value containing 'l' must not misclassify as -l, and must still apply overrides.
+    attached = door.run(["just", f"-f{justfile}", "--dry-run", "check-code"])
+    assert attached.returncode == 0, attached.stdout + attached.stderr
+    assert "python3 tools/emit.py code" in attached.stderr
+
+    # Positional recipe arguments resembling inspection flags must still receive overrides.
+    for flag in ("-l", "--list"):
+        result = door.run(["just", "--dry-run", "setup-only", flag, "check-code"])
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "python3 tools/emit.py code" in result.stderr, result.stderr
+        assert "scripts/check-code" not in result.stderr
+
+    (door.root / ".tt.toml").write_text(ON)
+    override_check = door.run(["just", "--justfile", justfile, "check-code"])
+    assert override_check.returncode == 0, override_check.stderr
+    assert [event["name"] for event in door.events()] == ["code"]
 
 
 def test_ci_hygiene_without_records(door):
@@ -696,7 +775,7 @@ def test_portable_ci_retains_subset_evidence(door):
     # Keep actual recipes, tt and the runner; only the command leaves are doubled.
     shim = Path(door.env["PATH"].split(":")[0]) / "just"
     script = shim.read_text().replace("--set portable_cmd 'python3 tools/emit.py portable'", "")
-    script = script.replace('case "$1"', f"export EVENTS={shlex.quote(door.env['EVENTS'])}\ncase \"$1\"")
+    script = script.replace("#!/bin/sh\n", f"#!/bin/sh\nexport EVENTS={shlex.quote(door.env['EVENTS'])}\n", 1)
     shim.write_text(script)
     (door.root / "tests/omitted_test.py").write_text("assert False\n")
     door.run(["git", "add", "."]).check_returncode()
