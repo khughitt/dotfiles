@@ -20,6 +20,8 @@ and `bin/` carries the host commands that read them. See [host setup](setup.md) 
   `hostkit-policy` phase of setup.
 - `budget.toml`: the policy of the grant-counting `host-budget` that the governor
   replaces, linked to `~/.config/hostkit/budget.toml` by the same phase.
+- `install.toml`: links that only this host gets, made by the `systemd` phase of setup and
+  checked by `dotfiles-health`; see [host setup](setup.md).
 - `inventory.md`: a Source index mapping each relevant source to the settings it
   affects, then one section per setting: value, mechanism, provenance, persistence,
   previous and default values, and the restoration steps. Every section follows
