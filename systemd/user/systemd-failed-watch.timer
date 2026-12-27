@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll failed systemd user units and notify once per failure episode
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=systemd-failed-watch.service
+
+[Install]
+WantedBy=timers.target

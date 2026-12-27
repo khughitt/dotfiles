@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Poll failed systemd user units and notify once per failure episode."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+SELF_UNIT = "systemd-failed-watch.service"
+CMD_TIMEOUT_S = 15.0
+NOTIFY_TIMEOUT_S = 10.0
+MAX_JOURNAL_LINE = 300
+
+
+def warn(message: str) -> None:
+    print(f"systemd-failed-watch: {message}", file=sys.stderr)
+
+
+def notify_timeout_s() -> float:
+    raw = os.environ.get("SYSTEMD_FAILED_WATCH_NOTIFY_TIMEOUT", "").strip()
+    if not raw:
+        return NOTIFY_TIMEOUT_S
+    try:
+        value = float(raw)
+    except ValueError:
+        warn(f"ignoring invalid SYSTEMD_FAILED_WATCH_NOTIFY_TIMEOUT={raw!r}")
+        return NOTIFY_TIMEOUT_S
+    if not math.isfinite(value) or value <= 0:
+        warn(f"ignoring non-positive SYSTEMD_FAILED_WATCH_NOTIFY_TIMEOUT={raw!r}")
+        return NOTIFY_TIMEOUT_S
+    return min(value, NOTIFY_TIMEOUT_S)
+
+
+def state_file_path() -> Path:
+    state_home = os.environ.get("XDG_STATE_HOME", "").strip()
+    base = Path(state_home) if state_home else Path.home() / ".local" / "state"
+    return base / "dotfiles" / "systemd-failed-watch.json"
+
+
+def load_state(path: Path) -> tuple[dict[str, str], bool]:
+    if not path.exists():
+        return {}, False
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError) as exc:
+        warn(f"ignoring unreadable state {path}: {exc}")
+        return {}, True
+    if not isinstance(raw, dict):
+        warn(f"ignoring non-object state {path}")
+        return {}, True
+    cleaned = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
+    return cleaned, len(cleaned) != len(raw)
+
+
+def save_state(path: Path, state: dict[str, str]) -> None:
+    tmp_path: str | None = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=".systemd-failed-watch.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            json.dump(state, handle, indent=2, sort_keys=True)
+            handle.write("\n")
+        os.replace(tmp_path, path)
+    except OSError as exc:
+        warn(f"could not write state {path}: {exc}")
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def list_failed_units() -> list[str] | None:
+    try:
+        proc = subprocess.run(
+            ["systemctl", "--user", "list-units", "--failed", "--output=json", "--no-pager"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=CMD_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        warn(f"systemctl list-units failed: {exc}")
+        return None
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"exit {proc.returncode}"
+        warn(f"systemctl list-units failed: {detail}")
+        return None
+    try:
+        rows = json.loads(proc.stdout)
+    except ValueError as exc:
+        warn(f"systemctl list-units returned invalid JSON: {exc}")
+        return None
+    if not isinstance(rows, list):
+        warn("systemctl list-units JSON is not a list")
+        return None
+
+    units: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = row.get("unit")
+        if isinstance(name, str):
+            unit = name.replace("\x00", "").strip()
+            if unit and unit != SELF_UNIT:
+                units.add(unit)
+    return sorted(units)
+
+
+def episode_token(props: dict[str, str]) -> str:
+    invocation_id = props.get("InvocationID", "").strip()
+    if invocation_id and invocation_id.strip("0"):
+        return invocation_id
+    timestamp = props.get("ExecMainStartTimestamp", "").strip()
+    if timestamp:
+        return timestamp
+    result = props.get("Result", "").strip()
+    if result:
+        return f"result:{result}"
+    return "unknown"
+
+
+def inspect_unit(unit: str) -> tuple[str, str] | None:
+    try:
+        proc = subprocess.run(
+            [
+                "systemctl",
+                "--user",
+                "show",
+                "-p",
+                "InvocationID",
+                "-p",
+                "ExecMainStartTimestamp",
+                "-p",
+                "Result",
+                "--no-pager",
+                "--",
+                unit,
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=CMD_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        warn(f"systemctl show {unit} failed: {exc}")
+        return None
+    if proc.returncode != 0:
+        detail = proc.stderr.strip() or f"exit {proc.returncode}"
+        warn(f"systemctl show {unit} failed: {detail}")
+        return None
+
+    props: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        if "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        props[key.strip()] = value.replace("\x00", "").strip()
+    return episode_token(props), props.get("Result", "").strip()
+
+
+def last_journal_line(unit: str) -> str:
+    try:
+        proc = subprocess.run(
+            ["journalctl", "--user", "-u", unit, "-n", "1", "--no-pager", "-o", "cat"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=CMD_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return ""
+    if proc.returncode != 0:
+        return ""
+    sanitized = proc.stdout.replace("\x00", "")
+    lines = [line.strip() for line in sanitized.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    text = " ".join(lines[-1].split())
+    if len(text) > MAX_JOURNAL_LINE:
+        return text[: MAX_JOURNAL_LINE - 3] + "..."
+    return text
+
+
+def send_notification(unit: str, detail: str, timeout_s: float) -> str:
+    notify_bin = shutil.which("notify-send")
+    if notify_bin is None:
+        warn(f"notify-send unavailable; deferring alert for {unit}")
+        return "abort_poll"
+    clean_unit = unit.replace("\x00", "")
+    clean_detail = detail.replace("\x00", "")
+    summary = f"Failed user unit: {clean_unit}"
+    body = f"{clean_detail}\nInspect: journalctl --user -u {clean_unit}"
+    try:
+        proc = subprocess.run(
+            [
+                notify_bin,
+                "--app-name=systemd-failed-watch",
+                "--urgency=critical",
+                "--",
+                summary,
+                body,
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        warn(f"notify-send timed out for {clean_unit}: {exc}")
+        return "abort_poll"
+    except (OSError, ValueError) as exc:
+        warn(f"notify-send failed for {clean_unit}: {exc}")
+        return "failed"
+    if proc.returncode != 0:
+        reason = proc.stderr.strip() or f"exit {proc.returncode}"
+        warn(f"notify-send failed for {clean_unit}: {reason}")
+        return "failed"
+    return "sent"
+
+
+def main() -> int:
+    failed_units = list_failed_units()
+    if failed_units is None:
+        return 0
+
+    state_path = state_file_path()
+    state, dirty = load_state(state_path)
+    next_state: dict[str, str] = {}
+    timeout_s = notify_timeout_s()
+    delivery_aborted = False
+
+    for unit in failed_units:
+        info = inspect_unit(unit)
+        if info is None:
+            if unit in state:
+                next_state[unit] = state[unit]
+            continue
+        token, result = info
+        if state.get(unit) == token:
+            next_state[unit] = token
+            continue
+        if delivery_aborted:
+            continue
+        line = last_journal_line(unit)
+        detail = line if line else (f"Result: {result}" if result else "(no journal output)")
+        outcome = send_notification(unit, detail, timeout_s)
+        if outcome == "sent":
+            next_state[unit] = token
+        elif outcome == "abort_poll":
+            delivery_aborted = True
+
+    if dirty or next_state != state:
+        save_state(state_path, next_state)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

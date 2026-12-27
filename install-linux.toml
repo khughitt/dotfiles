@@ -35,3 +35,5 @@ include = [
 "$XDG_CONFIG_HOME/systemd/user/records-backup.timer" = "systemd/user/records-backup.timer"
 "$XDG_CONFIG_HOME/systemd/user/records-pack.service" = "systemd/user/records-pack.service"
 "$XDG_CONFIG_HOME/systemd/user/records-pack.timer" = "systemd/user/records-pack.timer"
+"$XDG_CONFIG_HOME/systemd/user/systemd-failed-watch.service" = "systemd/user/systemd-failed-watch.service"
+"$XDG_CONFIG_HOME/systemd/user/systemd-failed-watch.timer" = "systemd/user/systemd-failed-watch.timer"
