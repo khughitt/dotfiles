@@ -27,6 +27,9 @@ center = ["active_window"]
 end = ["tray", "battery", "notifications", "output_volume", "khughitt/prism:widget", "khughitt/wali-panel:widget", "clock"]
 start = ["khughitt/familiar:workspaces", "cpu", "ram"]
 
+[widget.tray]
+colorize_icons = true
+
 [desktop_widgets]
 enabled = false
 
