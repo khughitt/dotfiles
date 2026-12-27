@@ -145,6 +145,7 @@ assert config["bar"]["default"]["end"] == [
     "khughitt/prism:widget", "khughitt/wali-panel:widget", "clock",
 ]
 assert "plugins" not in config
+assert config["widget"]["tray"] == {"colorize_icons": True}
 assert not any(name.startswith("khughitt/") for name in config.get("widget", {}))
 assert templates["builtin_ids"] == [
     "gtk3", "gtk4", "qt", "niri", "ghostty", "kitty", "btop"
