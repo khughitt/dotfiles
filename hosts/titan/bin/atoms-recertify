@@ -5,7 +5,8 @@
 # ~/.config/systemd/user/atoms-recertify.{service,timer}.
 #
 # Behavior: exit 0 quietly when there is nothing to do (tuple already
-# certified, reboot pending, or a certification run already in flight).
+# certified, reboot pending, a certification run already in flight, or the host
+# budget has no room for the lease now — exit 75 defers to the next timer run).
 # Everything else fails loudly into the journal and a desktop notification.
 set -euo pipefail
 
@@ -14,9 +15,40 @@ SCRATCH="$HOME/.cache/atoms-recert"
 LOCK="$HOME/.cache/atoms-recert.lock"
 TARGET="/mnt/ssd"
 VOLUME_PY_REL="python/src/atoms/fs/volume.py"
+LEASE_ID="atoms-recertify"
+LEASE_CPUS="8"
+LEASE_MEMORY="20G"
 
 log() { printf '%s %s\n' "$(date -Is)" "$*"; }
 notify() { command -v notify-send >/dev/null && notify-send "atoms recertify" "$*" || true; }
+
+lease_held=0
+run_pid=""
+release_lease() {
+    local release_out=""
+    if [ "$lease_held" -eq 1 ]; then
+        lease_held=0
+        if ! release_out="$(host-budget release "$LEASE_ID" 2>&1)"; then
+            log "warning: failed to release host-budget lease $LEASE_ID: $release_out"
+        fi
+    fi
+}
+handle_signal() {
+    local sig_rc="$1"
+    trap '' TERM INT
+    if [ -n "$run_pid" ]; then
+        if [ -n "${XDG_RUNTIME_DIR:-}" ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl --user stop "job-${LEASE_ID}.scope" >/dev/null 2>&1 || true
+        fi
+        kill -TERM "$run_pid" 2>/dev/null || true
+        wait "$run_pid" 2>/dev/null || true
+        run_pid=""
+    fi
+    exit "$sig_rc"
+}
+trap 'handle_signal 143' TERM
+trap 'handle_signal 130' INT
+trap release_lease EXIT
 
 exec 9>"$LOCK"
 flock -n 9 || { log "another atoms-recertify holds the lock; exiting"; exit 0; }
@@ -55,6 +87,20 @@ RECORDS_DIR="$(cd "$REPO" && tasks where | jq -er '.project.records // empty' ||
 [ -n "$RECORDS_DIR" ] && [ -d "$RECORDS_DIR/docs/certification" ] \
     || { log "could not resolve certification records directory for $REPO"; exit 1; }
 
+# Reserve steady-slice capacity before cloning, building or notifying. Exit 75
+# means the host has no room right now; end quietly so the 6h timer retries.
+lease_rc=0
+lease_out="$(host-budget lease "$LEASE_ID" --cpus "$LEASE_CPUS" --memory "$LEASE_MEMORY" 2>&1)" || lease_rc=$?
+if [ "$lease_rc" -eq 75 ]; then
+    log "host budget unavailable (exit 75): ${lease_out:-contended}; deferring to next timer run"
+    exit 0
+elif [ "$lease_rc" -ne 0 ]; then
+    log "host-budget lease failed (exit $lease_rc): $lease_out"
+    notify "recert blocked: host-budget lease failed (exit $lease_rc)"
+    exit "$lease_rc"
+fi
+lease_held=1
+
 log "recertifying: $certified -> $current"
 notify "starting recertification for $current (this runs in the background)"
 
@@ -73,7 +119,17 @@ uv run python -m tools.certify build-replay >/dev/null
 missing="$(uv run python -m tools.certify check | grep '^MISSING' || true)"
 [ -z "$missing" ] || { log "prerequisites missing: $missing"; notify "recert blocked: $missing"; exit 1; }
 
-uv run python -m tools.certify run --all --trials 1 --accel kvm --target "$TARGET" --record "$RECORDS_DIR/docs/certification"
+host-budget run --job "$LEASE_ID" -- \
+    sh -eu -c 'exec uv run python -m tools.certify run --all --trials 1 --accel kvm --jobs "${OPS_WORKERS:?OPS_WORKERS unset}" --target "$1" --record "$2"' \
+    _ "$TARGET" "$RECORDS_DIR/docs/certification" &
+run_pid=$!
+run_rc=0
+wait "$run_pid" || run_rc=$?
+run_pid=""
+if [ "$run_rc" -ne 0 ]; then
+    exit "$run_rc"
+fi
+release_lease
 
 record="$(ls -t "$RECORDS_DIR/docs/certification"/*-ext4-linux-"$current".json | head -1)"
 record_rel="docs/certification/$(basename "$record")"

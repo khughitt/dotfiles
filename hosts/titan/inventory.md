@@ -440,17 +440,17 @@ validate kernel, boot, device or other classes.
 ### atoms-recertify timer
 
 - **Scope:** user
-- **Observed:** 2026-09-12
+- **Observed:** 2026-12-27 (first traced 2026-09-12)
 - **Installed path:** `~/.config/systemd/user/atoms-recertify.timer`, `~/.config/systemd/user/atoms-recertify.service`, enabled via `~/.config/systemd/user/timers.target.wants/atoms-recertify.timer`; the script `~/.local/bin/atoms-recertify`
-- **Effective value:** timer `enabled`, `active`, `OnActiveSec=5min`, `OnUnitInactiveSec=6h`; the service runs the script as a oneshot at `Nice=10`, `IOSchedulingClass=idle`, no timeout
+- **Effective value:** timer `enabled`, `active`, `OnActiveSec=5min`, `OnUnitInactiveSec=6h`; the service orders `After=host-governor.service` and runs the script as a oneshot at `Nice=10`, `IOSchedulingClass=idle`, no timeout; the script takes a `host-budget` lease (`atoms-recertify`, 8 CPUs, `20G`) and runs `tools.certify run` under `host-budget run --job atoms-recertify` in `jobs.slice` with `--jobs "$OPS_WORKERS"`, exiting 0 quietly on lease exit 75 so the 6 h timer retries and releasing the lease on completion or exit
 - **Inspect:** `systemctl --user cat atoms-recertify.timer atoms-recertify.service`; `systemctl --user is-active atoms-recertify.timer`
-- **Mechanism:** user-manager timer and oneshot service, both regular files (not links) under the user unit directory
-- **Winning source:** the two unit files
-- **Purpose:** after a kernel upgrade, recertify the atoms A8 durability tuple in the background and leave a review branch (the script's header, the atoms `docs/certification/README.md`)
+- **Mechanism:** user-manager timer and oneshot service, both regular files (not links) under the user unit directory; the certification sweep runs in transient `job-atoms-recertify.scope` under `jobs.slice` via `host-budget`
+- **Winning source:** the two unit files and `~/.local/bin/atoms-recertify`
+- **Purpose:** after a kernel upgrade, recertify the atoms A8 durability tuple in the background within the host CPU/memory budget and leave a review branch (the script's header, `docs/host-budget.md`, the atoms `docs/certification/README.md`)
 - **Confidence:** traced
 - **Package owner:** none
 - **Tracked source:** `hosts/titan/systemd/user/atoms-recertify.timer`, `hosts/titan/systemd/user/atoms-recertify.service`, `hosts/titan/bin/atoms-recertify`
-- **Installed matches source:** yes — `just drift` 2026-11-05
+- **Installed matches source:** n/a — tracked script and service updated for `host-budget` lease; not yet installed when this entry was written; check with `just drift`
 - **Persistence:** service-managed — enabled in the user manager; re-armed at each user-manager start
 - **Previous value:** no units — installed 2026-08-30 per the script header; not a capture
 - **Vendor default:** no such units
