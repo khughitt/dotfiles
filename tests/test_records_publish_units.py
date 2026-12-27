@@ -35,6 +35,16 @@ def test_records_job_is_bound_to_one_host_and_explicit_config(operation, timer_s
     assert units["timer"]["Timer"][key] == value
     if operation == "backup":
         assert units["timer"]["Timer"].getboolean("Persistent")
+        assert units["service"]["Service"]["Restart"] == "on-failure"
+        assert units["service"]["Service"]["RestartSec"] == "2min"
+        assert units["service"]["Service"]["RestartSteps"] == "1"
+        assert units["service"]["Service"]["RestartMaxDelaySec"] == "5min"
+        # systemd reads StartLimit* in [Unit] only; 3 starts with 2h TimeoutStartSec
+        # and 2min/5min backoff still fit inside 7h, so deliberate refusals stop.
+        assert units["service"]["Unit"]["StartLimitBurst"] == "3"
+        assert units["service"]["Unit"]["StartLimitIntervalSec"] == "7h"
+        assert "StartLimitBurst" not in units["service"]["Service"]
+        assert "StartLimitIntervalSec" not in units["service"]["Service"]
         publication = ConfigParser(interpolation=None)
         assert publication.read(ROOT / manifest["$XDG_CONFIG_HOME/systemd/user/records-publish.service"])
         assert publisher == publication["Unit"]["ConditionHost"]
