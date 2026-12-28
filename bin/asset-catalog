@@ -1,0 +1,915 @@
+#!/usr/bin/env python3
+"""Catalogue a 3D asset tree in place and write its shared asset manifest.
+
+The tree is never moved, renamed, converted or unpacked. Its hand-written
+`sources.toml` holds provenance, tags, encodings and kinds; this tool writes two
+generated files beside it: `catalog.json` (every asset, published or not, with the
+reason) and `assets.json` (published assets only: the manifest readers consume,
+documented in docs/asset-manifest.md).
+
+    build    scan the tree, apply sources.toml, write catalog.json then assets.json
+             and print a summary (published, unpublished by reason, untagged,
+             uncatalogued, duplicates, conflicts, replaced ids, unused encoding
+             rules)
+    check    recompute both documents in memory and compare; writes nothing
+
+The root comes from --root or ASSET_CATALOG_ROOT; there is no default.
+"""
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import tomllib
+
+RESERVED = ("sources.toml", "catalog.json", "assets.json", "README.md")
+
+ROLE_SUFFIXES: dict[str, tuple[str, ...]] = {
+    "albedo": ("basecolor", "base_color", "base color", "albedo", "diffuse", "diff", "color", "col"),
+    "normal": ("normalgl", "nor_gl", "normal", "norma", "norm", "nrm"),
+    "normal-dx": ("normaldx", "nor_dx"),
+    "roughness": ("roughness", "rough"),
+    "height": ("displacement", "height", "dispa", "disp"),
+    "ao": ("ambientocclusion", "ambient_occlusion", "ambient occlusion", "occlusion", "occ", "ao"),
+    "metallic": ("metallic", "metalness", "metal"),
+    "opacity": ("opacity",),
+    "emissive": ("emissive", "emission"),
+    "specular": ("specular", "spec"),
+    "arm": ("arm",),
+}
+_SUFFIXES = sorted(((s, role) for role, ss in ROLE_SUFFIXES.items() for s in ss), key=lambda x: -len(x[0]))
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".exr", ".hdr", ".webp"}
+ARCHIVE_EXTS = {".zip", ".7z"}
+EXT_ORDER = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".exr", ".hdr", ".webp")
+FACES = ("posx", "negx", "posy", "negy", "posz", "negz")
+IMAGE_TOPS = ("textures/2d/", "env/")
+
+_COPY = re.compile(r"\s*(\(\d+\))?\s*$")
+_RESOLUTION = re.compile(r"_\d+k$", re.IGNORECASE)
+_VARIANT = re.compile(r"_([A-Z])$")
+
+
+@dataclass(frozen=True)
+class Member:
+    path: str
+    role: str | None
+
+
+@dataclass(frozen=True)
+class Asset:
+    shape: str
+    top: str
+    location: str
+    name: str
+    members: tuple[Member, ...]
+
+
+@dataclass(frozen=True)
+class Scan:
+    assets: tuple[Asset, ...]
+    uncatalogued: tuple[str, ...]
+
+
+# ---------------------------------------------------------------------------- scan
+
+@dataclass(frozen=True)
+class _RoleFile:
+    path: str
+    base: str
+    role: str
+    variant: str | None
+    copy: bool
+
+    def rank(self) -> tuple[int, bool, str]:
+        return (EXT_ORDER.index(PurePosixPath(self.path).suffix.lower()), self.copy, self.path)
+
+
+def _match_role(stem: str) -> tuple[str, str] | None:
+    low = stem.lower()
+    for suffix, role in _SUFFIXES:
+        if low.endswith("_" + suffix) and len(low) > len(suffix) + 1:
+            return stem[: -(len(suffix) + 1)], role
+    return None
+
+
+def _role_file(path: str) -> _RoleFile | None:
+    pure = PurePosixPath(path)
+    if pure.suffix.lower() not in IMAGE_EXTS:
+        return None
+    stem = pure.name[: -len(pure.suffix)]
+    copy_match = _COPY.search(stem)
+    copy = bool(copy_match.group(1))
+    stem = _RESOLUTION.sub("", stem[: copy_match.start()])
+    variant = None
+    found = _VARIANT.search(stem)
+    if found and _match_role(stem[: found.start()]):
+        variant, stem = found.group(1), stem[: found.start()]
+    hit = _match_role(stem)
+    if hit is None:
+        return None
+    return _RoleFile(path, hit[0], hit[1], variant, copy)
+
+
+def _unreadable(error: OSError) -> None:
+    raise CatalogError(f"cannot read directory {error.filename}: {error.strerror or error}") from error
+
+
+def _walk(root: Path) -> list[str]:
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_unreadable):
+        here = Path(dirpath)
+        rel = here.relative_to(root)
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and not (here / d).is_symlink()]
+        for name in filenames:
+            if name.startswith(".") or (here / name).is_symlink():
+                continue
+            if rel == Path(".") and name in RESERVED:
+                continue
+            out.append((rel / name).as_posix())
+    return sorted(out)
+
+
+def _parent(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _in_image_top(path: str) -> bool:
+    """Under textures/2d/ or env/, where lone images are assets and role suffixes never form a set."""
+    return (path + "/").startswith(IMAGE_TOPS)
+
+
+def _ancestors(directory: str):
+    while True:
+        yield directory
+        if not directory:
+            return
+        directory = _parent(directory)
+
+
+def _best(files: list[_RoleFile]) -> tuple[dict[str, _RoleFile], list[_RoleFile]]:
+    """One file per role by extension order, then uncopied first, then path; the rest lose."""
+    chosen: dict[str, _RoleFile] = {}
+    losers = []
+    for rf in sorted(files, key=_RoleFile.rank):
+        if rf.role in chosen:
+            losers.append(rf)
+        else:
+            chosen[rf.role] = rf
+    return chosen, losers
+
+
+def _set_assets(location: str, role_files: list[_RoleFile], others: list[str]) -> list[Asset]:
+    bases: dict[str, list[_RoleFile]] = {}
+    for rf in sorted(role_files, key=lambda r: r.path):
+        bases.setdefault(rf.base.lower(), []).append(rf)
+    extras: dict[str, list[str]] = {}
+    albedo_keys = [k for k, fs in bases.items() if any(rf.role == "albedo" for rf in fs)]
+    if len(albedo_keys) == 1:
+        target = albedo_keys[0]
+        held = {rf.role for rf in bases[target]}
+        for key in [k for k in bases if k != target]:
+            for rf in bases.pop(key):
+                if rf.role in held:
+                    extras.setdefault(target, []).append(rf.path)
+                else:
+                    bases[target].append(_RoleFile(rf.path, bases[target][0].base, rf.role, None, rf.copy))
+
+    built: list[tuple[str, dict[str, list[Member]]]] = []  # (name, members by path)
+    for key, fs in bases.items():
+        base = fs[0].base
+        letters = sorted({rf.variant for rf in fs if rf.variant})
+        groups: list[tuple[str, list[Member]]] = []
+        if not letters:
+            chosen, losers = _best(fs)
+            groups.append((base, [Member(rf.path, role) for role, rf in chosen.items()]
+                           + [Member(rf.path, None) for rf in losers]))
+        else:
+            shared, shared_losers = _best([rf for rf in fs if rf.variant is None])
+            used = set()
+            for letter in letters:
+                own, losers = _best([rf for rf in fs if rf.variant == letter])
+                members = [Member(rf.path, role) for role, rf in own.items()]
+                members += [Member(rf.path, None) for rf in losers]
+                for role, rf in shared.items():
+                    if role not in own:
+                        members.append(Member(rf.path, role))
+                        used.add(rf.path)
+                groups.append((f"{base}_{letter}", members))
+            unused = [rf.path for rf in shared.values() if rf.path not in used]
+            groups[0][1].extend(Member(p, None) for p in unused + [rf.path for rf in shared_losers])
+        groups[0][1].extend(Member(p, None) for p in extras.get(key, []))
+        built.extend(groups)
+
+    names = sorted(name for name, _ in built)
+    by_name = dict(built)
+    for path in others:
+        stem = PurePosixPath(path).stem.lower()
+        matches = [n for n in names if stem.startswith(n.lower())]
+        longest = max((len(n) for n in matches), default=None)
+        pick = next((n for n in names if n in matches and len(n) == longest), names[0])
+        by_name[pick].append(Member(path, None))
+
+    top = location.split("/")[0]
+    return [Asset("set", top, location, name, tuple(sorted(by_name[name], key=lambda m: m.path)))
+            for name in names]
+
+
+def scan(root: Path) -> Scan:
+    paths = _walk(root)
+    role_info = {p: _role_file(p) for p in paths}
+    by_dir: dict[str, list[str]] = {}
+    for p in paths:
+        by_dir.setdefault(_parent(p), []).append(p)
+
+    role_dirs = {_parent(p) for p, info in role_info.items() if info and not _in_image_top(_parent(p))}
+    set_roots = set()
+    for d in role_dirs:
+        parent = _parent(d)
+        if d.rsplit("/", 1)[-1] == "textures" and parent and parent not in role_dirs:
+            set_roots.add(parent)
+        else:
+            set_roots.add(d)
+
+    cube_dirs = set()
+    for d, ps in by_dir.items():
+        if d in set_roots:
+            continue
+        images = [p for p in ps if PurePosixPath(p).suffix.lower() in IMAGE_EXTS]
+        stems = sorted(PurePosixPath(p).stem.lower() for p in images)
+        if len(images) == 6 and stems == sorted(FACES):
+            cube_dirs.add(d)
+
+    assets: list[Asset] = []
+    uncatalogued: list[str] = []
+    in_set: dict[str, tuple[list[_RoleFile], list[str]]] = {}
+    for p in paths:
+        d = _parent(p)
+        if d in cube_dirs:
+            continue
+        owner = None if _in_image_top(d) else next((a for a in _ancestors(d) if a in set_roots), None)
+        if owner is not None:
+            entry = in_set.setdefault(owner, ([], []))
+            if role_info[p]:
+                entry[0].append(role_info[p])
+            else:
+                entry[1].append(p)
+            continue
+        suffix = PurePosixPath(p).suffix.lower()
+        name = p.rsplit("/", 1)[-1]
+        if suffix in ARCHIVE_EXTS:
+            assets.append(Asset("archive", p.split("/")[0], p, name, (Member(p, "file"),)))
+        elif suffix in IMAGE_EXTS and p.startswith(IMAGE_TOPS):
+            assets.append(Asset("image", p.split("/")[0], p, name, (Member(p, "file"),)))
+        else:
+            uncatalogued.append(p)
+
+    for d in cube_dirs:
+        members = []
+        for p in by_dir[d]:
+            stem = PurePosixPath(p).stem.lower()
+            is_face = PurePosixPath(p).suffix.lower() in IMAGE_EXTS
+            members.append(Member(p, stem if is_face else None))
+        assets.append(Asset("cube", d.split("/")[0], d, d.rsplit("/", 1)[-1],
+                            tuple(sorted(members, key=lambda m: m.path))))
+
+    for location, (role_files, others) in in_set.items():
+        assets.extend(_set_assets(location, role_files, others))
+
+    assets.sort(key=lambda a: (a.location, a.name))
+    counts = Counter((a.location, a.name) for a in assets)
+    clashes = sorted(k for k, n in counts.items() if n > 1)
+    if clashes:
+        raise CatalogError(f"two assets share a location and name: {clashes}")
+    return Scan(tuple(assets), tuple(sorted(uncatalogued)))
+
+
+# --------------------------------------------------------------------------- rules
+
+class SourcesError(Exception):
+    """sources.toml cannot be used: the message names the file, rule and field."""
+
+
+@dataclass(frozen=True)
+class Provenance:
+    source: str
+    license: str
+    attribution: str | None
+    evidence: str | None
+    rule: str
+
+
+DEFAULT_ENCODING = {
+    "albedo": "srgb", "emissive": "srgb",
+    "normal": "linear", "roughness": "linear", "metallic": "linear", "ao": "linear",
+    "height": "linear", "opacity": "linear", "arm": "linear", "specular": "linear",
+    **{face: "srgb" for face in FACES}, "file": "srgb",
+}
+LINEAR_FILE_EXTS = {".exr", ".hdr"}
+PUBLISHED_PARTS = frozenset((set(ROLE_SUFFIXES) - {"normal-dx"}) | set(FACES) | {"file"})
+DEFAULT_KIND = {"textures": "texture", "env": "environment", "skyboxes": "skybox", "models": "model"}
+KINDS = ("texture", "environment", "skybox", "model")
+ENCODINGS = ("srgb", "linear")
+
+_LICENSE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]*")
+_CC_BY = re.compile(r"CC-BY(-|$)", re.IGNORECASE)
+_TAG = re.compile(r"[a-z][a-z0-9-]*")
+
+_TABLES = {
+    "source": ({"prefix", "source", "license"}, {"attribution", "evidence"}),
+    "tags": ({"prefix"}, {"add", "remove"}),
+    "encoding": ({"prefix", "role", "encoding", "evidence"}, set()),
+    "kind": ({"prefix", "kind"}, set()),
+}
+
+
+def _matches(prefix: str, location: str) -> bool:
+    return location == prefix or location.startswith(prefix + "/")
+
+
+def _depth(prefix: str) -> int:
+    return prefix.count("/")
+
+
+@dataclass(frozen=True)
+class Rules:
+    sources: tuple[dict, ...]
+    tag_rules: tuple[dict, ...]
+    encodings: tuple[dict, ...]
+    kinds: tuple[dict, ...]
+
+    @staticmethod
+    def _longest(rules, location: str):
+        hits = [r for r in rules if _matches(r["prefix"], location)]
+        return max(hits, key=lambda r: _depth(r["prefix"]), default=None)
+
+    def provenance(self, location: str) -> Provenance | None:
+        rule = self._longest(self.sources, location)
+        if rule is None:
+            return None
+        return Provenance(rule["source"], rule["license"], rule.get("attribution"), rule.get("evidence"),
+                          rule["prefix"])
+
+    def tags(self, location: str) -> tuple[str, ...]:
+        found: set[str] = set()
+        for rule in sorted((r for r in self.tag_rules if _matches(r["prefix"], location)),
+                           key=lambda r: _depth(r["prefix"])):
+            found |= set(rule.get("add", ()))
+            found -= set(rule.get("remove", ()))
+        return tuple(sorted(found))
+
+    def encoding(self, location: str, part: str, filename: str) -> str:
+        rule = self._longest((r for r in self.encodings if r["role"] == part), location)
+        if rule is not None:
+            return rule["encoding"]
+        if PurePosixPath(filename).suffix.lower() in LINEAR_FILE_EXTS:
+            return "linear"
+        return DEFAULT_ENCODING[part]
+
+    def kind(self, asset: Asset) -> str:
+        rule = self._longest(self.kinds, asset.location)
+        if rule is not None:
+            return rule["kind"]
+        if asset.top not in DEFAULT_KIND:
+            raise SourcesError(f"{asset.location}: no kind for top-level entry {asset.top!r}; "
+                               "add a [[kind]] rule for it")
+        return DEFAULT_KIND[asset.top]
+
+
+def _check_rule(path: Path, table: str, index: int, rule) -> dict:
+    where = f"{path}: [[{table}]] {index}"
+    if not isinstance(rule, dict):
+        raise SourcesError(f"{where}: not a table")
+    required, optional = _TABLES[table]
+    for key in sorted(set(rule) - required - optional):
+        raise SourcesError(f"{where}: unknown field {key!r}")
+    for key in sorted(required - set(rule)):
+        raise SourcesError(f"{where}: missing field {key!r}")
+
+    def text(key: str) -> str:
+        value = rule[key]
+        if not isinstance(value, str) or not value.strip():
+            raise SourcesError(f"{where}: field {key!r} must be a non-empty string")
+        return value
+
+    prefix = text("prefix")
+    segments = prefix.split("/")
+    if any(s in ("", ".", "..") for s in segments):
+        raise SourcesError(f"{where}: field 'prefix' {prefix!r} must be a relative path with no '..', "
+                           "no empty segment and no leading or trailing '/'")
+    where = f"{where} (prefix {prefix!r})"
+    if table == "source":
+        text("source")
+        license = text("license")
+        if license not in ("unknown", "private") and not _LICENSE.fullmatch(license):
+            raise SourcesError(f"{where}: field 'license' {license!r} is not unknown, private or a licence token")
+        for key in ("attribution", "evidence"):
+            if key in rule:
+                text(key)
+        if license != "unknown" and "evidence" not in rule:
+            raise SourcesError(f"{where}: field 'evidence' is required unless license is 'unknown'")
+        if _CC_BY.match(license) and "attribution" not in rule:
+            raise SourcesError(f"{where}: field 'attribution' is required for a CC-BY licence ({license})")
+    elif table == "tags":
+        if "add" not in rule and "remove" not in rule:
+            raise SourcesError(f"{where}: needs 'add' or 'remove'")
+        for key in ("add", "remove"):
+            values = rule.get(key, [])
+            if not isinstance(values, list):
+                raise SourcesError(f"{where}: field {key!r} must be a list")
+            for tag in values:
+                if not isinstance(tag, str) or not _TAG.fullmatch(tag):
+                    raise SourcesError(f"{where}: field {key!r} tag {tag!r} must match [a-z][a-z0-9-]*")
+    elif table == "encoding":
+        text("evidence")
+        if text("role") not in PUBLISHED_PARTS:
+            raise SourcesError(f"{where}: field 'role' {rule['role']!r} is not a published part "
+                               f"({', '.join(sorted(PUBLISHED_PARTS))})")
+        if rule["encoding"] not in ENCODINGS:
+            raise SourcesError(f"{where}: field 'encoding' {rule['encoding']!r} must be srgb or linear")
+    elif table == "kind":
+        if rule["kind"] not in KINDS:
+            raise SourcesError(f"{where}: field 'kind' {rule['kind']!r} must be one of {', '.join(KINDS)}")
+    return rule
+
+
+def load_rules(path: Path) -> Rules:
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+        raise SourcesError(f"{path}: {error}") from error
+    for key in sorted(set(data) - set(_TABLES)):
+        raise SourcesError(f"{path}: unknown table {key!r} (expected {', '.join(f'[[{k}]]' for k in _TABLES)})")
+    parsed = {}
+    for table in _TABLES:
+        rules = data.get(table, [])
+        if not isinstance(rules, list):
+            raise SourcesError(f"{path}: {table!r} must be an array of tables ([[{table}]])")
+        seen = set()
+        checked = []
+        for index, rule in enumerate(rules, start=1):
+            rule = _check_rule(path, table, index, rule)
+            key = (rule["prefix"], rule["role"]) if table == "encoding" else rule["prefix"]
+            if key in seen:
+                raise SourcesError(f"{path}: [[{table}]] {index}: duplicate prefix {rule['prefix']!r}")
+            seen.add(key)
+            checked.append(rule)
+        parsed[table] = tuple(checked)
+    return Rules(parsed["source"], parsed["tags"], parsed["encoding"], parsed["kind"])
+
+
+# ------------------------------------------------------------------------ assemble
+
+class CatalogError(Exception):
+    """The tree or a previous document cannot be read: the message names the path."""
+
+
+@dataclass(frozen=True)
+class Result:
+    catalog: dict
+    manifest: dict
+    replaced: list[dict]
+    duplicates: list[list[str]]
+    conflicts: list[dict]
+    untagged: list[dict]
+    unused_encodings: list[dict]
+
+
+REASONS = ("packed", "no-albedo", "no-source", "unknown-license", "private", "untagged", "conflict")
+_PROVENANCE_FIELDS = ("source", "license", "attribution")
+_CANDIDATE_DROP = re.compile(r"\d+|\d+k|and|sd|png|jpg")
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            while chunk := handle.read(1 << 20):
+                digest.update(chunk)
+    except OSError as error:
+        raise CatalogError(f"cannot read {path}: {error.strerror or error}") from error
+    return digest.hexdigest()
+
+
+def asset_id(kind: str, parts: list[tuple[str, str, str]]) -> str:
+    text = f"{kind}\n" + "".join(f"{part}:{encoding}:{digest}\n" for part, encoding, digest in sorted(parts))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass
+class _Entry:
+    asset: Asset
+    kind: str
+    encodings: dict[str, str]          # member path -> encoding, published members only
+    parts: dict[str, str]              # part -> member path
+    id: str | None
+    tags: tuple[str, ...]
+    provenance: Provenance | None
+    reason: str | None = None
+
+    def manifest_path(self) -> str:
+        if self.asset.shape == "set":
+            return self.parts["albedo"]
+        return self.asset.location
+
+
+def _published_parts(asset: Asset) -> dict[str, str]:
+    if asset.shape == "set":
+        return {m.role: m.path for m in asset.members if m.role is not None and m.role != "normal-dx"}
+    return {m.role: m.path for m in asset.members if m.role is not None}
+
+
+def _entry(root: Path, asset: Asset, rules: Rules) -> _Entry:
+    kind = rules.kind(asset)
+    parts = _published_parts(asset)
+    encodings: dict[str, str] = {}
+    for part, path in parts.items():
+        if asset.shape == "archive":
+            continue
+        encodings[path] = rules.encoding(asset.location, part, path.rsplit("/", 1)[-1])
+    asset_hash = None
+    if asset.shape != "set" or "albedo" in parts:
+        lines = [(part, encodings.get(path, "-"), file_sha256(root / path)) for part, path in parts.items()]
+        asset_hash = asset_id(kind, lines)
+    return _Entry(asset, kind, encodings, parts, asset_hash, rules.tags(asset.location),
+                  rules.provenance(asset.location))
+
+
+def _own_reason(entry: _Entry, tags: tuple[str, ...]) -> str | None:
+    if entry.asset.shape == "archive":
+        return "packed"
+    if entry.id is None:
+        return "no-albedo"
+    if entry.provenance is None:
+        return "no-source"
+    if entry.provenance.license == "unknown":
+        return "unknown-license"
+    if entry.provenance.license == "private":
+        return "private"
+    if not tags:
+        return "untagged"
+    return None
+
+
+def _fields(provenance: Provenance | None) -> tuple:
+    if provenance is None:
+        return (None, None, None)
+    return (provenance.source, provenance.license, provenance.attribution)
+
+
+def _manifest_entry(group: list[_Entry], tags: tuple[str, ...]) -> dict:
+    first = group[0]
+    provenance = first.provenance
+    out = {"id": first.id, "kind": first.kind, "path": first.manifest_path(), "tags": list(tags),
+           "source": provenance.source, "license": provenance.license}
+    shape = first.asset.shape
+    if shape == "set":
+        out["maps"] = dict(sorted(first.parts.items()))
+        out["encodings"] = {part: first.encodings[path] for part, path in sorted(first.parts.items())}
+    elif shape == "cube":
+        out["faces"] = {face: first.parts[face] for face in FACES}
+        out["encodings"] = {face: first.encodings[first.parts[face]] for face in FACES}
+    elif first.kind == "texture":
+        out["maps"] = {"albedo": first.parts["file"]}
+        out["encodings"] = {"albedo": first.encodings[first.parts["file"]]}
+    else:
+        out["encodings"] = {"file": first.encodings[first.parts["file"]]}
+    if provenance.attribution is not None:
+        out["attribution"] = provenance.attribution
+    if len(group) > 1:
+        out["also"] = sorted(e.manifest_path() for e in group[1:])
+    return out
+
+
+def _catalog_entry(entry: _Entry, tags: tuple[str, ...]) -> dict:
+    members = []
+    for member in entry.asset.members:
+        item = {"path": member.path}
+        if member.role is not None:
+            item["role"] = member.role
+        if member.path in entry.encodings and entry.parts.get(member.role) == member.path:
+            item["encoding"] = entry.encodings[member.path]
+        members.append(item)
+    out = {"kind": entry.kind, "path": entry.asset.location, "name": entry.asset.name,
+           "members": sorted(members, key=lambda m: m["path"]), "tags": list(tags),
+           "published": entry.reason is None}
+    if entry.id is not None:
+        out["id"] = entry.id
+    if entry.reason is not None:
+        out["reason"] = entry.reason
+    if entry.provenance is not None:
+        out["source"] = entry.provenance.source
+        out["license"] = entry.provenance.license
+        for key in ("attribution", "evidence"):
+            value = getattr(entry.provenance, key)
+            if value is not None:
+                out[key] = value
+    return out
+
+
+def _candidates(asset: Asset) -> list[str]:
+    segments = asset.location.split("/")[1:]
+    if asset.shape in ("image", "archive"):
+        segments[-1] = PurePosixPath(segments[-1]).stem
+    words: list[str] = []
+    for segment in segments:
+        for word in re.split(r"[ _-]+", segment.lower()):
+            if word and not _CANDIDATE_DROP.fullmatch(word) and word not in words:
+                words.append(word)
+    return words
+
+
+def _unused_encodings(rules: Rules, entries: list[_Entry]) -> list[dict]:
+    """[[encoding]] rules whose prefix and role match no encoded part of any asset."""
+    encoded = {(e.asset.location, part) for e in entries for part, path in e.parts.items() if path in e.encodings}
+    unused = []
+    for rule in rules.encodings:
+        if any(part == rule["role"] and _matches(rule["prefix"], location) for location, part in encoded):
+            continue
+        item = {"prefix": rule["prefix"], "role": rule["role"]}
+        if rule["role"] == "albedo" and any(part == "file" and _matches(rule["prefix"], location)
+                                             for location, part in encoded):
+            item["hint"] = "single images take role 'file'"
+        unused.append(item)
+    return sorted(unused, key=lambda u: (u["prefix"], u["role"]))
+
+
+def _previous_ids(previous: dict | None) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for entry in (previous or {}).get("assets", []):
+        for path in [entry["path"], *entry.get("also", [])]:
+            found[path] = entry["id"]
+    return found
+
+
+def assemble(root: Path, scan: Scan, rules: Rules, previous: dict | None) -> Result:
+    entries = [_entry(root, asset, rules) for asset in scan.assets]
+    groups: dict[str, list[_Entry]] = {}
+    for entry in entries:
+        if entry.id is not None:
+            groups.setdefault(entry.id, []).append(entry)
+
+    tags_of: dict[int, tuple[str, ...]] = {}
+    for entry in entries:
+        group = groups.get(entry.id, [entry]) if entry.id is not None else [entry]
+        tags_of[id(entry)] = tuple(sorted({t for e in group for t in e.tags}))
+
+    manifest_assets = []
+    duplicates = []
+    conflicts = []
+    for group in groups.values():
+        group.sort(key=lambda e: (e.asset.location, e.asset.name))
+        provenances = {_fields(e.provenance) for e in group}
+        for entry in group:
+            entry.reason = _own_reason(entry, tags_of[id(entry)])
+            if entry.reason is None and len(provenances) > 1:
+                entry.reason = "conflict"
+        if len(group) > 1:
+            duplicates.append(sorted(e.manifest_path() for e in group))
+            if len(provenances) > 1:
+                values = list(zip(*provenances))
+                conflicts.append({
+                    "paths": sorted(e.asset.location for e in group),
+                    "rules": sorted({e.provenance.rule for e in group if e.provenance is not None}),
+                    "fields": [name for name, seen in zip(_PROVENANCE_FIELDS, values) if len(set(seen)) > 1],
+                })
+        if all(e.reason is None for e in group):
+            manifest_assets.append(_manifest_entry(group, tags_of[id(group[0])]))
+    for entry in entries:
+        if entry.id is None:
+            entry.reason = _own_reason(entry, tags_of[id(entry)])
+
+    manifest_assets.sort(key=lambda e: e["id"])
+    catalog_assets = [_catalog_entry(e, tags_of[id(e)]) for e in entries]
+    catalog_assets.sort(key=lambda e: (e["path"], e["name"]))
+
+    current: dict[str, str] = {}
+    for item in manifest_assets:
+        for path in [item["path"], *item.get("also", [])]:
+            current[path] = item["id"]
+    published = set(current.values())
+    replaced = [{"path": path, "old": old, "new": current.get(path)}
+                for path, old in sorted(_previous_ids(previous).items())
+                if current.get(path) != old and (path in current or old not in published)]
+
+    untagged = [{"path": e.asset.location, "candidates": _candidates(e.asset)}
+                for e in sorted(entries, key=lambda e: (e.asset.location, e.asset.name)) if e.reason == "untagged"]
+
+    return Result(
+        catalog={"version": 1, "assets": catalog_assets, "uncatalogued": list(scan.uncatalogued)},
+        manifest={"version": 1, "assets": manifest_assets},
+        replaced=replaced,
+        duplicates=sorted(duplicates),
+        conflicts=sorted(conflicts, key=lambda c: c["paths"]),
+        untagged=untagged,
+        unused_encodings=_unused_encodings(rules, entries),
+    )
+
+
+# ----------------------------------------------------------------------------- cli
+
+DOCUMENTS = ("catalog.json", "assets.json")
+EXAMPLES = """examples:
+  asset-catalog --root path/to/tree build
+  ASSET_CATALOG_ROOT=path/to/tree asset-catalog --json check"""
+
+
+class _Failure(Exception):
+    def __init__(self, kind: str, detail: str):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+
+
+def serialize(document: dict) -> str:
+    return json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+
+
+def _write(root: Path, name: str, document: dict) -> None:
+    temp = root / f".asset-catalog-{name}.tmp"
+    try:
+        temp.write_text(serialize(document), encoding="utf-8")
+        os.replace(temp, root / name)
+    except OSError as error:
+        temp.unlink(missing_ok=True)
+        raise _Failure("write_failed", f"cannot write {root / name}: {error.strerror or error}") from error
+
+
+def _valid_manifest(data) -> bool:
+    if not isinstance(data, dict) or not isinstance(data.get("assets"), list):
+        return False
+    for entry in data["assets"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not isinstance(entry.get("path"), str):
+            return False
+        also = entry.get("also", [])
+        if not isinstance(also, list) or not all(isinstance(p, str) for p in also):
+            return False
+    return True
+
+
+def _previous(root: Path) -> dict | None:
+    path = root / "assets.json"
+    if not path.exists():
+        return None
+    remedy = f"{path} is not a valid asset manifest; remove it and build again"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise _Failure("previous_malformed", f"{remedy} ({error})") from error
+    if not _valid_manifest(data):
+        raise _Failure("previous_malformed", remedy)
+    return data
+
+
+def _preflight(root: Path) -> None:
+    if not root.is_dir():
+        raise _Failure("root_missing", f"{root} is not a directory")
+    sources = root / "sources.toml"
+    if not sources.is_file():
+        raise _Failure("sources_missing", f"{sources} does not exist; write it first (see docs/asset-manifest.md)")
+
+
+def _compute(root: Path, previous: dict | None) -> Result:
+    try:
+        rules = load_rules(root / "sources.toml")
+        return assemble(root, scan(root), rules, previous)
+    except SourcesError as error:
+        raise _Failure("sources_invalid", str(error)) from error
+    except CatalogError as error:
+        raise _Failure("read_failed", str(error)) from error
+
+
+def _summary(result: Result) -> dict:
+    reasons = Counter(e["reason"] for e in result.catalog["assets"] if "reason" in e)
+    return {
+        "published": sum(1 for e in result.catalog["assets"] if e["published"]),
+        "unpublished": {r: reasons[r] for r in REASONS if reasons[r]},
+        "untagged": result.untagged,
+        "uncatalogued": result.catalog["uncatalogued"],
+        "duplicates": result.duplicates,
+        "conflicts": result.conflicts,
+        "replaced": result.replaced,
+        "unused_encodings": result.unused_encodings,
+    }
+
+
+def _build(root: Path, as_json: bool) -> int:
+    _preflight(root)
+    result = _compute(root, _previous(root))
+    _write(root, "catalog.json", result.catalog)
+    _write(root, "assets.json", result.manifest)
+    summary = _summary(result)
+    if as_json:
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
+    lines = [f"published {summary['published']}"]
+    lines += [f"unpublished {reason} {n}" for reason, n in summary["unpublished"].items()]
+    lines += [f"untagged {u['path']}: {', '.join(u['candidates'])}" for u in result.untagged]
+    lines += [f"uncatalogued {p}" for p in result.catalog["uncatalogued"]]
+    lines += ["duplicate " + " = ".join(group) for group in result.duplicates]
+    lines += [f"conflict {' = '.join(c['paths'])}: rules {' | '.join(c['rules'])}; differs {', '.join(c['fields'])}"
+              for c in result.conflicts]
+    lines += [f"replaced {r['path']} {r['old']} -> {r['new'] or 'none'}" for r in result.replaced]
+    lines += [f"unused encoding {u['prefix']} role {u['role']}" + (f" ({u['hint']})" if "hint" in u else "")
+              for u in result.unused_encodings]
+    print("\n".join(lines))
+    return 0
+
+
+def _check(root: Path, as_json: bool) -> int:
+    _preflight(root)
+    try:
+        previous = _previous(root)
+    except _Failure:
+        previous = None  # check reports the manifest as malformed below; replaced ids do not matter here
+    result = _compute(root, previous)
+    findings = []
+    for name, document in zip(DOCUMENTS, (result.catalog, result.manifest)):
+        path = root / name
+        if not path.exists():
+            findings.append(("error", "missing", name))
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+            json.loads(text)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            findings.append(("error", "malformed", name))
+            continue
+        if text != serialize(document):
+            findings.append(("error", "stale", name))
+    findings += [("warning", "uncatalogued", p) for p in result.catalog["uncatalogued"]]
+    findings += [("warning", "unknown_license", e["path"]) for e in result.catalog["assets"]
+                 if e.get("reason") == "unknown-license"]
+    findings += [("warning", "untagged", f"{u['path']}: {', '.join(u['candidates'])}") for u in result.untagged]
+    if findings:
+        if as_json:
+            print(json.dumps({"findings": [{"level": l, "kind": k, "detail": d} for l, k, d in findings]},
+                             ensure_ascii=False))
+        else:
+            print("\n".join(f"{l} {k} {d}" for l, k, d in findings))
+    return 1 if any(level == "error" for level, _, _ in findings) else 0
+
+
+def _parser() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", metavar="DIR", default=argparse.SUPPRESS,
+                        help="the asset tree (default: $ASSET_CATALOG_ROOT; one of them is required)")
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                        help="print one JSON value on stdout; errors as JSON on stderr")
+    parser = argparse.ArgumentParser(
+        prog="asset-catalog", parents=[common], epilog=EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Catalogue a 3D asset tree in place and write its asset manifest "
+                    "(catalog.json, assets.json). Reference: docs/asset-manifest.md.")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+    subs = {
+        "build": commands.add_parser(
+            "build", parents=[common], help="write catalog.json and assets.json and print a summary",
+            description="Scan the tree, apply sources.toml, write catalog.json then assets.json, and print the "
+                        "summary: published, unpublished by reason, untagged, uncatalogued, duplicates, "
+                        "conflicts, replaced ids and [[encoding]] rules that match nothing. "
+                        "Exit 0 on success, 1 on failure."),
+        "check": commands.add_parser(
+            "check", parents=[common], help="compare the written documents with a fresh build; writes nothing",
+            description="Recompute both documents in memory. Errors (exit 1): missing, malformed or stale "
+                        "catalog.json/assets.json. Warnings (exit 0): uncatalogued files, unknown licences, "
+                        "untagged assets. Prints nothing when clean."),
+    }
+    helper = commands.add_parser("help", help="show help for a command")
+    helper.add_argument("topic", nargs="?", choices=sorted(subs), metavar="COMMAND")
+    return parser, subs
+
+
+def main(argv: list[str]) -> int:
+    parser, subs = _parser()
+    args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help(sys.stderr)
+        return 2
+    if args.command == "help":
+        (subs[args.topic] if args.topic else parser).print_help(sys.stdout)
+        return 0
+    as_json = getattr(args, "json", False)
+    root_text = getattr(args, "root", None) or os.environ.get("ASSET_CATALOG_ROOT")
+    if not root_text:
+        subs[args.command].print_usage(sys.stderr)
+        print("asset-catalog: error: no tree given: pass --root DIR or set ASSET_CATALOG_ROOT", file=sys.stderr)
+        return 2
+    root = Path(root_text).expanduser()
+    try:
+        return (_build if args.command == "build" else _check)(root, as_json)
+    except _Failure as failure:
+        if as_json:
+            print(json.dumps({"error": {"kind": failure.kind, "detail": failure.detail}}, ensure_ascii=False),
+                  file=sys.stderr)
+        else:
+            print(f"asset-catalog: error: {failure.detail}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
