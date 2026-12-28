@@ -44,6 +44,7 @@ layout_allowed = [
   # Fixtures that model the configured hosts and checkout layout.
   "tests/agent_sessions_test.py",
   "tests/bar1_guard_test.py",
+  "tests/test_audio_latency.py",
   "tests/test_disk_report.py",
   "tests/test_tool_cache_clean_units.py",
   "tests/config_contracts.zsh",

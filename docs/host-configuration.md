@@ -56,12 +56,15 @@ run reads it, and starting the service runs it now:
     sudo install -D -o root -g root -m 644 hosts/titan/etc/tmpfiles.d/ssd3-tmp.conf /etc/tmpfiles.d/ssd3-tmp.conf
     sudo systemctl start systemd-tmpfiles-clean.service
 
-To apply titan's audio settings now and at every boot, install and enable their unit;
-disabling it with `--now` restores the kernel's defaults:
+To have titan favor audio from 16:00 to 22:00 and use the kernel's defaults otherwise,
+install both units and enable the timer, which also applies the right settings at once:
 
-    sudo install -o root -g root -m 644 hosts/titan/etc/systemd/system/audio-latency.service /etc/systemd/system/audio-latency.service
+    sudo install -o root -g root -m 644 hosts/titan/etc/systemd/system/audio-latency.{service,timer} /etc/systemd/system/
     sudo systemctl daemon-reload
-    sudo systemctl enable --now audio-latency.service
+    sudo systemctl enable --now audio-latency.timer
+    journalctl -u audio-latency.service -n 5           # names the settings it chose
+
+The hours are in both units: change them together, then reinstall.
 
 Reinsert a block between its markers by hand, then confirm it with `just drift`.
 

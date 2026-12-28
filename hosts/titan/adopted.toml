@@ -29,6 +29,10 @@ source = "etc/systemd/system/audio-latency.service"
 installed = "/etc/systemd/system/audio-latency.service"
 
 [[file]]
+source = "etc/systemd/system/audio-latency.timer"
+installed = "/etc/systemd/system/audio-latency.timer"
+
+[[file]]
 source = "etc/docker/daemon.json"
 installed = "/etc/docker/daemon.json"
 
