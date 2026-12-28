@@ -156,6 +156,10 @@ fi
 # keep a command out of history (start it with a space)
  command
 
+# remove a command from history, number from `history`; on one line, since each
+# prompt reloads the file
+history -d 501; history -w
+
 # a quoted multi-line command comes back from history one line at a time
 echo "one
 two"
