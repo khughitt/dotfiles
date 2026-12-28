@@ -32,7 +32,9 @@ chmod +x "$home/.tmux/plugins/tpm/tpm"
   print -r -- 'setopt no_prompt_cr no_prompt_sp prompt_subst extended_glob auto_cd'
   print -r -- 'typeset -i n=0; precmd() { print; (( ++n )) }'
   print -r -- "PROMPT=\$'path\\n\$n> '"
-  print -r -- 'redraw_prompt() { zle reset-prompt }; zle -N redraw_prompt; bindkey "^X" redraw_prompt'
+  print -r -- 'redraw_prompt() { zle reset-prompt }; zle -N redraw_prompt; bindkey "^T" redraw_prompt'
+  print -r -- "grow_prompt() { PROMPT=\$'path\\nmore\\n\$n> '; zle reset-prompt }; zle -N grow_prompt; bindkey '^G' grow_prompt"
+  print -r -- "shrink_prompt() { PROMPT=\$'path\\n\$n> '; zle reset-prompt }; zle -N shrink_prompt; bindkey '^B' shrink_prompt"
 } >"$home/.zshrc"
 cp "$home/.zshrc" "$tmp/unmarked.zshrc"
 {
@@ -70,7 +72,10 @@ await_prompt() {
 }
 
 open_pane() {
+  # A new server cannot start on the socket until the old one has gone.
+  local server=$(tm display-message -p '#{pid}' 2>/dev/null)
   tm kill-server 2>/dev/null || true
+  while [[ -n $server ]] && kill -0 $server 2>/dev/null; do sleep 0.05; done
   zpty -d client 2>/dev/null || true
   seen=''
   tm new-session -d -s test -x 80 -y 24
@@ -163,7 +168,7 @@ run 'clear -x'
 check_refused 'clear -x with earlier output in scrollback' 1
 
 # Extra prompt redraws after clear -x must still refuse (in-place zle reset-prompt, Ctrl-L, PS2).
-tm send-keys C-x
+tm send-keys C-t
 sleep 0.2
 check_refused 'clear -x then zle reset-prompt' 1
 tm send-keys C-l
@@ -175,6 +180,27 @@ check_refused 'clear -x then PS2' 1
 tm send-keys C-c
 await_prompt $(( ++prompt ))
 
+# A redraw that moves the cursor row is still the same prompt: a taller prompt, a resize.
+run 'echo old_before_redraws'
+run 'clear -x'
+tm send-keys C-g
+sleep 0.2
+check_refused 'clear -x then a taller prompt' 1
+tm send-keys C-b
+sleep 0.2
+check_refused 'clear -x then a shorter prompt' 1
+run "printf '%0300d\\n' 7" # wraps differently at each width, moving every row below it
+run 'echo old_before_resize'
+run 'clear -x'
+for size in 80x12 80x24 50x24 120x24 80x24; do
+  tm resize-window -x ${size%x*} -y ${size#*x}
+  sleep 0.3
+  check_refused "clear -x then resize to $size" 1
+done
+tm send-keys C-t
+sleep 0.2
+check_refused 'clear -x, resizes, then zle reset-prompt' 1
+
 # Scrolled-back copy mode after clear -x must still refuse without overwriting buffer or clipboard.
 tm copy-mode \; send-keys -X -N 5 scroll-up
 check_refused 'scrolled back after clear -x' 1
@@ -183,7 +209,7 @@ check_refused 'scrolled back after clear -x' 1
 check_copy 'echo after_clear_x' 'after_clear_x'
 
 # Ordinary interactive states without a new command must keep copying the last output (F1).
-tm send-keys C-x
+tm send-keys C-t
 sleep 0.2
 check_press 'zle reset-prompt redraw' 'after_clear_x'
 tm send-keys 'echo hi \' Enter
@@ -198,6 +224,76 @@ check_press 'Ctrl-L screen clear at prompt' 'after_clear_x'
 tm send-keys Enter
 await_prompt $(( ++prompt ))
 check_press 'bare Enter at empty prompt' 'after_clear_x'
+
+# So must redraws and resizes that move the prompt, and a command typed before its prompt.
+tm send-keys C-g
+sleep 0.2
+check_press 'taller prompt' 'after_clear_x'
+tm send-keys C-b
+sleep 0.2
+for size in 80x12 80x24 50x24 120x24 80x24; do
+  tm resize-window -x ${size%x*} -y ${size#*x}
+  sleep 0.3
+  check_press "resize to $size" 'after_clear_x'
+done
+tm send-keys 'sleep 0.5' Enter 'echo typed_ahead' Enter
+await_prompt $(( prompt += 2 ))
+check_press 'type-ahead' 'typed_ahead'
+run 'echo after_clear_x'
+
+# Ctrl-L puts the prompt on the top row, where the redraw after a width change scrolls the
+# old prompt into the history instead of erasing it. Clearing the history loses no output
+# that is still on screen.
+for width in 90 70; do
+  run "echo top_row_$width"
+  tm send-keys C-l
+  sleep 0.2
+  tm resize-window -x $width
+  sleep 0.3
+  check_press "Ctrl-L then resize to $width" "top_row_$width"
+  tm send-keys Enter
+  await_prompt $(( ++prompt ))
+  check_press "Ctrl-L, resize to $width, then bare Enter" "top_row_$width"
+done
+# A resize while a command runs redraws no prompt: the next prompt is a real one, also
+# when the screen has room for it and nothing scrolls. The loop above left 70 columns.
+tm send-keys C-l
+sleep 0.2
+tm send-keys 'sleep 1; echo resized_while_running' Enter
+sleep 0.4
+tm resize-window -x 60
+await_prompt $(( ++prompt ))
+check_press 'resize while running' 'resized_while_running'
+tm send-keys Enter
+await_prompt $(( ++prompt ))
+check_press 'resize while running, then bare Enter' 'resized_while_running'
+tm resize-window -x 80
+sleep 0.3
+
+# Widening rewraps long output into fewer rows, so the next command starts higher up.
+run "printf '%02400d\\n' 7"
+tm resize-window -x 160
+sleep 0.3
+check_copy 'echo after_widening' 'after_widening'
+tm resize-window -x 80
+sleep 0.3
+run 'echo kept_on_screen'
+tm clear-history
+tm send-keys Enter
+await_prompt $(( ++prompt ))
+check_press 'clear-history then bare Enter' 'kept_on_screen'
+
+# A redraw while several lines are being typed leaves the cursor below the row the next
+# command is entered at.
+run 'echo prior'
+tm send-keys 'echo a' C-v C-j 'echo b' C-v C-j 'echo c'
+sleep 0.2
+tm send-keys C-l
+sleep 0.2
+tm send-keys C-u C-u C-u C-u C-u
+sleep 0.2
+check_copy 'seq 3' $'1\n2\n3'
+run 'echo after_clear_x'
 
 # Background command in another pane must not disturb the active pane's prompt counter.
 bg_pane=$(tm split-window -d -P -F '#{pane_id}')
@@ -215,6 +311,15 @@ check_refused 'ESC[2J ESC[H with earlier output in scrollback' 1
 run 'seq 1 30'
 run 'clear -x'
 check_refused 'clear -x with multi-screen scrollback' 1
+
+# Screen erased in place after multi-screen output: nothing scrolls into history, so the
+# command's own marks are gone and only the older output's remain.
+for erase in '\n\033[1J' '\n\033[1J\033[H' '\033[2;1H\033[J'; do
+  run 'seq 1 25'
+  run "printf '$erase'"
+  check_refused "in-place erase $erase" 1
+done
+check_copy 'echo after_erase' 'after_erase'
 
 # Long wrapped live input scrolling the live prompt into history must still copy (F2).
 run 'seq 1 200'
@@ -247,6 +352,30 @@ check_refused 'single-line prompt command without output' 1
 run 'echo single_before_clear_x'
 run 'clear -x'
 check_refused 'single-line prompt clear -x' 1
+
+# How tmux splits a typed-ahead command from its prompt varies, so write the bursts here:
+# each argument is read on its own, and the pane has no shell of its own.
+bursts() {
+  local burst
+  for burst in "$@"; do
+    print -rn -- ${(g::)burst} >"$pane_tty"
+    sleep 0.1
+  done
+}
+A='\e]133;A\a' C='\e]133;C\a' D='\e]133;D;0\a'
+tm respawn-pane -k 'exec cat >/dev/null'
+sleep 0.3
+pane_tty=$(tm display-message -p '#{pane_tty}')
+bursts "${A}1> " 'one\n' "${C}out one\n" "${D}${A}2> "
+check_press 'separate bursts' 'out one'
+bursts "typed\n${C}" "out two\n${D}${A}3> three\n" "${C}out three\n" "${D}${A}4> "
+check_press 'typed ahead, entered with its prompt' 'out three'
+bursts "\n${C}out four\n${D}${A}5> five\n${C}out five\n${D}${A}6> "
+check_press 'typed ahead, all in one burst' 'out five'
+bursts "\n${C}out six\n${D}${A}7> clear\n${C}" "\e[H\e[2J${D}${A}8> "
+check_refused 'typed-ahead clear' 1
+bursts "\n${C}out nine\n${D}"
+check_refused 'finished, next prompt not drawn yet' 1
 
 # A shell without prompt marks, such as one opened before they were enabled.
 mv "$tmp/unmarked.zshrc" "$home/.zshrc"
