@@ -136,6 +136,7 @@ if cmd == "run":
             "FAKE_UV_LOG",
             "FAKE_CERTIFY_FAIL",
             "FAKE_CERTIFY_SLEEP_READY",
+            "FAKE_CERTIFY_TERM_DELAY",
             "FAKE_CHECK_MISSING",
             "FAKE_NOTIFY_LOG",
         )
@@ -203,7 +204,10 @@ if args[:4] == ["run", "python", "-m", "tools.certify"]:
         if ready_file:
             import signal, time
             pathlib.Path(ready_file).write_text(str(os.getpid()), encoding="utf-8")
-            signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+            def finish(*_):
+                time.sleep(float(os.environ.get("FAKE_CERTIFY_TERM_DELAY", "0")))
+                sys.exit(143)
+            signal.signal(signal.SIGTERM, finish)
             time.sleep(60)
             sys.exit(0)
         if os.environ.get("FAKE_CERTIFY_FAIL") == "1":
@@ -428,6 +432,7 @@ import os
 import pathlib
 import signal
 import sys
+import time
 
 args = sys.argv[1:]
 with pathlib.Path(os.environ["FAKE_SYSTEMCTL_LOG"]).open("a", encoding="utf-8") as fh:
@@ -439,8 +444,15 @@ if args == ["--user", "stop", "job-atoms-recertify.scope"]:
         pid = int(pid_file.read_text(encoding="utf-8").strip())
         try:
             os.killpg(pid, signal.SIGTERM)
+            # Like the real stop, return only once the job is gone.
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                os.kill(pid, 0)
+                time.sleep(0.02)
         except ProcessLookupError:
-            pass
+            sys.exit(0)
+        sys.stderr.write(f"fake systemctl: {pid} is still running\\n")
+        sys.exit(1)
     sys.exit(0)
 sys.exit(1)
 """,
@@ -450,6 +462,8 @@ sys.exit(1)
         env["XDG_RUNTIME_DIR"] = str(runtime_dir)
         env["FAKE_BUDGET_NEW_SESSION"] = "1"
         env["FAKE_CERTIFY_SLEEP_READY"] = str(ready_file)
+        # A child slow to stop: the lease can be released only because the stop waits for it.
+        env["FAKE_CERTIFY_TERM_DELAY"] = "0.5"
 
         proc = subprocess.Popen(
             ["bash", str(RECERTIFY)],
@@ -550,6 +564,74 @@ sys.exit(1)
                     os.kill(int(ready_file.read_text(encoding="utf-8").strip()), signal.SIGKILL)
                 except (ProcessLookupError, ValueError):
                     pass
+
+    def _commit_volume_py(self, *entries):
+        """Commit a volume.py laid out like the one in atoms, one allowlist entry per pair."""
+        volume_py = self.atoms_repo / "python" / "src" / "atoms" / "fs" / "volume.py"
+        volume_py.write_text(
+            "".join(
+                "AllowlistEntry(\n"
+                f'    kernel_identifier="{kernel}",\n'
+                "    certification_ref=(\n"
+                f'        "docs/certification/{record}"\n'
+                "    ),\n"
+                ")\n"
+                for kernel, record in entries
+            ),
+            encoding="utf-8",
+        )
+        self._git(self.atoms_repo, "add", "python/src/atoms/fs/volume.py")
+        self._git(self.atoms_repo, "commit", "-q", "-m", "allowlist entries")
+
+    def _run_recertify(self):
+        return subprocess.run(["bash", str(RECERTIFY)], env=self.env, capture_output=True, text=True)
+
+    def test_recertify_refuses_an_allowlist_with_several_entries_before_the_sweep(self):
+        self._commit_volume_py(
+            ("7.2.2-arch1-1", "2026-09-03-ext4-linux-7.2.2-arch1-1.json"),
+            ("7.2.2-arch1-1", "2026-11-29-ext4-linux-7.2.2-arch1-1.json"),
+        )
+        proc = self._run_recertify()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("2 allowlist entries", proc.stdout + proc.stderr)
+        self.assertEqual(self._read_jsonl(self.budget_log), [], "refusal must precede the lease")
+        self.assertEqual(self._read_jsonl(self.uv_log), [], "refusal must precede the sweep")
+        self.assertFalse((self.home / ".cache" / "atoms-recert").exists())
+        self.assertIn("2 allowlist entries", self.notify_log.read_text(encoding="utf-8"))
+
+    def test_recertify_refuses_when_entries_and_records_do_not_pair_one_to_one(self):
+        entry = 'kernel_identifier="7.2.2-arch1-1"\n'
+        record = 'certification_ref="docs/certification/2026-09-03-ext4-linux-7.2.2-arch1-1.json"\n'
+        volume_py = self.atoms_repo / "python" / "src" / "atoms" / "fs" / "volume.py"
+        for entries, records in ((2, 1), (1, 2), (1, 0)):
+            with self.subTest(entries=entries, records=records):
+                volume_py.write_text(entry * entries + record * records, encoding="utf-8")
+                self._git(self.atoms_repo, "commit", "-qam", f"{entries} entries, {records} records")
+                proc = self._run_recertify()
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(f"{entries} allowlist entries and {records} certification records", proc.stdout)
+                self.assertEqual(self._read_jsonl(self.budget_log), [])
+
+    def test_recertify_stays_quiet_when_every_entry_is_certified_for_the_running_kernel(self):
+        self._commit_volume_py(
+            ("7.3.0-arch1-1", "2026-11-05-ext4-linux-7.3.0-arch1-1.json"),
+            ("7.3.0-arch1-1", "2026-11-29-ext4-linux-7.3.0-arch1-1.json"),
+        )
+        proc = self._run_recertify()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("nothing to do", proc.stdout)
+        self.assertFalse(self.notify_log.exists())
+
+    def test_recertify_updates_a_single_entry_whose_record_is_on_its_own_line(self):
+        self._commit_volume_py(("7.2.2-arch1-1", "2026-09-03-ext4-linux-7.2.2-arch1-1.json"))
+        proc = self._run_recertify()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        volume_text = self._git(
+            self.atoms_repo, "show", "chore/recertify-7.3.0-arch1-1:python/src/atoms/fs/volume.py"
+        )
+        self.assertIn('kernel_identifier="7.3.0-arch1-1"', volume_text)
+        self.assertIn('"docs/certification/2026-11-05-ext4-linux-7.3.0-arch1-1.json"', volume_text)
+        self.assertNotIn("7.2.2", volume_text)
 
     def test_recertify_rejects_missing_or_null_records_dir(self):
         for payload in (

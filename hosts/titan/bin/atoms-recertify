@@ -83,6 +83,17 @@ if git -C "$REPO" rev-parse --verify -q "chore/recertify-$current" >/dev/null; t
     exit 0
 fi
 
+# The edit after the sweep covers one configuration on one kernel. With several
+# allowlist entries it would move the others to a kernel their records do not
+# cover, so refuse before the sweep rather than after it.
+entries="$(grep -c 'kernel_identifier="' "$REPO/$VOLUME_PY_REL" || true)"
+records="$(grep -c '"docs/certification/' "$REPO/$VOLUME_PY_REL" || true)"
+if [ "$entries" -ne 1 ] || [ "$records" -ne 1 ]; then
+    log "$VOLUME_PY_REL has $entries allowlist entries and $records certification records; this script updates exactly one of each, so certify $current by hand"
+    notify "recert refused: $entries allowlist entries, this script updates one; certify $current by hand"
+    exit 1
+fi
+
 RECORDS_DIR="$(cd "$REPO" && tasks where | jq -er '.project.records // empty' || true)"
 [ -n "$RECORDS_DIR" ] && [ -d "$RECORDS_DIR/docs/certification" ] \
     || { log "could not resolve certification records directory for $REPO"; exit 1; }
