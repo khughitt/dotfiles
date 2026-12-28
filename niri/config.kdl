@@ -13,6 +13,11 @@ environment {
     GDK_BACKEND "wayland"
     MOZ_ENABLE_WAYLAND "1"
     _JAVA_AWT_WM_NONREPARENTING "1"
+
+    // While this desktop runs, the host is not idle, so `tasks` hides work that needs
+    // a quiet host from sessions started here. Set nowhere else: a TTY login handed the
+    // idle host must still be offered it. Services started by systemd do not see this.
+    TASKS_WITHOUT "quiet"
 }
 
 // Keep theme and size in lockstep with gtk-3.0/ and gtk-4.0/settings.ini and with

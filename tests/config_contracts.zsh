@@ -349,4 +349,17 @@ test_niri_prism_include_follows_catchall_background_effect() {
     fail "include \"./prism.kdl\" (line ${prism_line}) must follow blur true (line ${blur_line}) so Prism's terminal blur false wins"
 }
 
+# Sessions started from the desktop never have the idle host; a TTY login handed the
+# host does. So only niri's own environment may say so, not a shell or user manager one.
+test_tasks_without_quiet_is_set_by_niri_alone() {
+  local niri="${repo_root}/niri/config.kdl" output
+  output=$(sed -n '/^environment {/,/^}/p' "$niri" | rg '^\s*TASKS_WITHOUT\b') || \
+    fail "niri's environment block does not set TASKS_WITHOUT"
+  [[ "${output//[[:space:]]/}" == 'TASKS_WITHOUT"quiet"' ]] || \
+    fail "niri sets TASKS_WITHOUT to something other than quiet: ${output}"
+
+  output=$(git -C "$repo_root" grep -l 'TASKS_WITHOUT' -- ':!niri/config.kdl' ':!tests' ':!docs' || true)
+  [[ -z "$output" ]] || fail "TASKS_WITHOUT is also set outside niri: ${output}"
+}
+
 run_suite_cases "${0:A}" "config contract tests" "$@"
