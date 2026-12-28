@@ -495,7 +495,7 @@ validate kernel, boot, device or other classes.
 - **Persistence:** service-managed — applied at every boot; a runtime write lasts until the next boot or restart of the unit
 - **Previous value:** `schedutil` (the kernel default), apart from runtime trials of `performance` from 2026-10-02 and 2026-11-21 that each ended at a reboot
 - **Vendor default:** `schedutil` — `CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y` in `linux 7.3.6-arch1-1`
-- **Restore:** (1) `sudo systemctl disable --now audio-latency.service` writes `schedutil` and the hugepage defaults back; (2) `sudo rm /etc/systemd/system/audio-latency.service`; (3) `sudo systemctl daemon-reload`; (4) readback via Inspect: 32 `schedutil`; no reboot needed. The unit also owns Transparent hugepages, so this restores both
+- **Restore:** (1) `sudo systemctl disable --now audio-latency.service` writes `schedutil` and the hugepage default back, as a failed start does by itself; (2) `sudo rm /etc/systemd/system/audio-latency.service`; (3) `sudo systemctl daemon-reload`; (4) readback via Inspect: 32 `schedutil`; no reboot needed. The unit also owns Transparent hugepages, so this restores both
 - **Validation:** not validated — procedure written, not run
 
 ### Transparent hugepages
@@ -503,17 +503,17 @@ validate kernel, boot, device or other classes.
 - **Scope:** system
 - **Observed:** 2026-12-28
 - **Installed path:** `/etc/systemd/system/audio-latency.service`, enabled for `multi-user.target`
-- **Effective value:** `enabled` = `[always]`, `defrag` = `[madvise]` until the unit is installed; `[madvise]` and `[defer]` once it runs
+- **Effective value:** `enabled` = `[always]` until the unit is installed, `[madvise]` once it runs; `defrag` = `[madvise]`, the kernel default, in both cases
 - **Inspect:** `cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag`
-- **Mechanism:** the same oneshot unit writes both files at boot
-- **Winning source:** `/etc/systemd/system/audio-latency.service`; it overrides the kernel's build defaults, and nothing else writes either file
-- **Purpose:** keep page faults from stalling audio threads: hugepages go only to programs that ask for them, and memory is compacted in the background instead of inside the fault. A precaution, not a measured cause of dropouts. NumPy asks for hugepages itself, so large arrays keep them
+- **Mechanism:** the same oneshot unit writes `enabled` at boot; nothing writes `defrag`
+- **Winning source:** `/etc/systemd/system/audio-latency.service`; it overrides the kernel's build default for `enabled`, and nothing else writes either file
+- **Purpose:** keep the kernel from building hugepages inside programs that never asked for them, audio ones included. A precaution, not a measured cause of dropouts. NumPy asks for hugepages itself, so large arrays keep them; `defrag` stays at its default because changing it would slow only the programs that ask
 - **Confidence:** traced
 - **Package owner:** none
 - **Tracked source:** `hosts/titan/etc/systemd/system/audio-latency.service`
 - **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
 - **Persistence:** service-managed — applied at every boot; a runtime write lasts until the next boot or restart of the unit
-- **Previous value:** `always` / `madvise` (the kernel defaults), apart from the same runtime trials as the governor
+- **Previous value:** `always` / `madvise` (the kernel defaults), apart from the same runtime trials as the governor, which used `madvise` / `defer`
 - **Vendor default:** `always` / `madvise` — `CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y` in `linux 7.3.6-arch1-1`, and `mm/huge_memory.c` v7.2 line 68
 - **Restore:** as for CPU frequency governor, which shares the unit; readback `[always]` and `[madvise]`; running programs keep the pages they have
 - **Validation:** not validated — procedure written, not run
