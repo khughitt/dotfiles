@@ -1,22 +1,21 @@
-# Favors realtime audio over idle power on titan. Bitwig can run close to its deadline
-# (a heavy project kept it busy for about 15 of every 21 ms), so the clock stays up
-# instead of ramping, and hugepages go only to programs that ask for them. Neither
-# setting's effect on dropouts was measured.
+# Favors realtime audio over idle power on titan from 16:00 to 22:00, when audio work is
+# most likely, and puts the kernel's defaults back outside those hours. Bitwig can run
+# close to its deadline (a heavy project kept it busy for about 15 of every 21 ms), so the
+# clock stays up instead of ramping, and hugepages go only to programs that ask for them.
+# Neither setting's effect on dropouts was measured.
 #
-# A unit rather than a tmpfiles rule: acpi-cpufreq is a module, and tmpfiles runs at
-# boot without waiting for it. Stopping the unit, or a failed start, restores the
-# kernel's defaults.
+# Each run picks the settings from the clock, so the timer only has to start it at boot
+# and at both ends of the window. acpi-cpufreq is a module: before it loads there is no
+# governor to set.
 [Unit]
-Description=CPU clock and memory settings that favor realtime audio
+Description=CPU clock and memory settings for the time of day
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
 ExecStart=/usr/bin/modprobe acpi-cpufreq
-ExecStart=/bin/sh -ec 'for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance >"$$f"; done'
-ExecStart=/bin/sh -ec 'echo madvise >/sys/kernel/mm/transparent_hugepage/enabled'
-ExecStopPost=/bin/sh -ec 'for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil >"$$f"; done'
-ExecStopPost=/bin/sh -ec 'echo always >/sys/kernel/mm/transparent_hugepage/enabled'
-
-[Install]
-WantedBy=multi-user.target
+ExecStart=/bin/sh -ec '\
+  hour=$$(date +%%H); governor=schedutil; hugepages=always; \
+  if [ "$$hour" -ge 16 ] && [ "$$hour" -lt 22 ]; then governor=performance; hugepages=madvise; fi; \
+  echo "governor $$governor, hugepages $$hugepages"; \
+  echo "$$hugepages" >/sys/kernel/mm/transparent_hugepage/enabled; \
+  for f in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo "$$governor" >"$$f"; done'

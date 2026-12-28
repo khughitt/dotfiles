@@ -1,0 +1,14 @@
+# Runs audio-latency.service at boot and at both ends of its window. The service reads the
+# clock itself: change the hours here and there together. A host asleep at 16:00 or 22:00
+# catches up when it wakes.
+[Unit]
+Description=Switch titan's audio settings at 16:00 and 22:00
+
+[Timer]
+OnBootSec=30s
+OnCalendar=16:00
+OnCalendar=22:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
