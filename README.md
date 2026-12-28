@@ -42,12 +42,13 @@ full verification, portable CI and its limits.
 | [Fresh-install hardening](docs/fresh-install-hardening.md) | Storage, boot, keymap, fan and SSH procedures |
 | [Host CPU budget](docs/host-budget.md) | Opt-in agent scopes and declared host policy |
 | [Host configuration](docs/host-configuration.md) | Adopted host files, drift, experiments, disk and display tools |
+| [Asset manifest](docs/asset-manifest.md) | 3D asset tree catalogue, published manifest and `bin/asset-catalog` commands |
 | [Mindful runtime](https://github.com/mindful-dev/v6/blob/main/docs/guide/local-deployment.md) (owner guide) | Owner installer, launchers, units, backups and rollback |
 
 ## Layout
 
 - `setup.sh`, `install.toml`, `install-linux.toml`, `install-graphical.toml`, `lib/` — host installation and declarative links.
-- `bin/` — health, layout, theme, desktop and application commands.
+- `bin/` — health, layout, theme, desktop, asset-catalogue and application commands.
 - `shell/`, `nvim/`, `kitty/`, `ghostty/`, `git/`, `tmux.conf` — shell, editor, terminal and Git configuration; shell sources hold the alias/function catalogue.
 - `niri/`, `noctalia/`, `prism/`, `wali/`, `systemd/` — desktop configuration, per-host theme inputs and service sources.
 - `cheatsheets/` — functional command references, opened through shell helpers.
