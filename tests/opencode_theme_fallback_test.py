@@ -62,7 +62,7 @@ def wait_gone(pid, seconds=5.0):
     while time.monotonic() < deadline:
         try:
             stat = Path(f"/proc/{pid}/stat").read_text()
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             return
         # The state follows the comm paren; a zombie has already exited.
         if stat[stat.rindex(")") + 2:].split()[0] == "Z":
@@ -88,7 +88,9 @@ def configure(case, root):
 
 def render(case):
     """The first settled frame showing the prompt, or the last frame seen."""
-    with tempfile.TemporaryDirectory(prefix="oc-") as tmp:
+    # tmux's socket path must stay under 108 bytes, whatever TMPDIR is.
+    with (tempfile.TemporaryDirectory(prefix="oc-") as tmp,
+          tempfile.TemporaryDirectory(prefix="oc-", dir="/tmp") as sockets):
         root = Path(tmp)
         home = root / "home"
         project = root / "project"
@@ -100,7 +102,7 @@ def render(case):
             "USER": "fixture",
             "LANG": "C.UTF-8",
             "TERM": "tmux-256color",
-            "TMUX_TMPDIR": tmp,
+            "TMUX_TMPDIR": sockets,
             "XDG_CONFIG_HOME": str(home / ".config"),
             "XDG_DATA_HOME": str(home / ".local/share"),
             "XDG_STATE_HOME": str(home / ".local/state"),
@@ -120,7 +122,8 @@ def render(case):
                     f"exec {command} 2>{shlex.quote(str(stderr))}")
         frame = previous = ""
         try:
-            deadline = time.monotonic() + 20
+            # A fully loaded host needs over 20 s to draw four at once.
+            deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
                 previous, frame = frame, tmux("capture-pane", "-p", "-e", check=False)
                 if PROMPT in frame and frame == previous:
@@ -133,6 +136,14 @@ def render(case):
         errors = stderr.read_text() if stderr.exists() else ""
         return {"settled": settled, "frame": frame, "stderr": errors[:500],
                 "backgrounds": set(BACKGROUND.findall(frame))}
+
+
+def test_waiting_accepts_a_process_that_exits_mid_read(monkeypatch):
+    def vanished(path):
+        raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(Path, "read_text", vanished)
+    wait_gone(1)
 
 
 @pytest.fixture(scope="module")
