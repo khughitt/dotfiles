@@ -149,4 +149,20 @@ fi
 # empty a file without deleting it
 : > file.txt
 
+# history: Up/Down match the start of what is typed; Ctrl-R matches anywhere
+<Up>
+<C-r>
+
+# keep a command out of history (start it with a space)
+ command
+
+# remove a command from history: find its number, then delete and save on one line.
+# Start both lines with a space: otherwise they enter history and shift the numbers
+ history
+ history -d 501; history -w
+
+# a quoted multi-line command comes back from history one line at a time
+echo "one
+two"
+
 # vi:syntax=bash
