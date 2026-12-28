@@ -4,6 +4,9 @@
 Neither direction moves the focus. The backburner is niri's trailing empty workspace,
 named at the first park and released once it is empty again: a workspace declared in the
 niri config would sit at the top of the output for good and shift every Super+number.
+
+This talks to niri's socket because `niri msg` takes a workspace only by index or name, and
+the indexes shift whenever niri drops an emptied workspace.
 """
 
 import fcntl
@@ -11,105 +14,149 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
+import time
 
 BURNER = "backburner"
-# niri drops an unnamed workspace that is empty and unfocused, so a window's origin holds
-# a name while the window is away.
-ORIGIN_PREFIX = "parked-from-"
+MOVE_TIMEOUT = 1.0
 
 
 class Refused(Exception):
-    """Nothing was moved; the message says why."""
+    """The window was not moved; the message says why."""
 
 
-def query(subject):
-    return json.loads(subprocess.run(["niri", "msg", "-j", subject],
-                                     check=True, capture_output=True, text=True).stdout)
+def request(message):
+    with socket.socket(socket.AF_UNIX) as niri:
+        niri.connect(os.environ["NIRI_SOCKET"])
+        niri.sendall(json.dumps(message).encode() + b"\n")
+        with niri.makefile() as replies:
+            reply = json.loads(replies.readline())
+    if "Err" in reply:
+        raise RuntimeError(f"niri: {reply['Err']}")
+    return reply["Ok"]
 
 
-def action(*args):
-    subprocess.run(["niri", "msg", "action", *args], check=True, capture_output=True, text=True)
+def windows():
+    return request("Windows")["Windows"]
 
 
-def move(window_id, workspace_name):
-    action("move-window-to-workspace", "--window-id", str(window_id), "--focus", "false", workspace_name)
+def workspaces():
+    return request("Workspaces")["Workspaces"]
 
 
-def named(workspaces, name):
-    return next((w for w in workspaces if w["name"] == name), None)
+def set_name(workspace_id, name):
+    request({"Action": {"SetWorkspaceName": {"name": name, "workspace": {"Id": workspace_id}}}})
+
+
+def unset_name(workspace_id):
+    request({"Action": {"UnsetWorkspaceName": {"reference": {"Id": workspace_id}}}})
+
+
+def move(window_id, workspace_id):
+    """Move a window and wait until niri shows it there.
+
+    niri reports success for an action that matched nothing, and answers queries from a
+    state it refreshes shortly after an action.
+    """
+    request({"Action": {"MoveWindowToWorkspace": {
+        "window_id": window_id, "reference": {"Id": workspace_id}, "focus": False}}})
+    deadline = time.monotonic() + MOVE_TIMEOUT
+    while not any(w["id"] == window_id and w["workspace_id"] == workspace_id for w in windows()):
+        if time.monotonic() > deadline:
+            raise Refused("niri did not move the window")
+        time.sleep(0.01)
+
+
+def find_burner(spaces):
+    # niri ignores case in names, so a second spelling could not be created.
+    return next((w for w in spaces if (w["name"] or "").casefold() == BURNER), None)
+
+
+def unused_name(spaces, idx):
+    """A name that reads as the workspace's number in a bar, such as "2*"."""
+    taken = {w["name"] for w in spaces}
+    name = f"{idx}*"
+    while name in taken:
+        name += "*"
+    return name
 
 
 class Memory:
-    """The parked windows, oldest first, for one compositor session.
+    """What this script did in one compositor session: ids restart with niri, so the file
+    carries the session's socket name.
 
-    Window ids restart with niri, so the file carries the session's socket name.
+    stack: [window id, origin workspace id] of each parked window, oldest first.
+    names: {workspace id: name} this script gave, to release once unneeded. An unnamed
+    workspace that is empty and unfocused disappears, so an origin needs one meanwhile.
     """
 
     def __init__(self):
-        socket = Path(os.environ["NIRI_SOCKET"]).name
-        self.path = Path(os.environ["XDG_RUNTIME_DIR"]) / f"{BURNER}.{socket}.json"
-        self.stack = []
-        self.created = False
+        session = Path(os.environ["NIRI_SOCKET"]).name
+        self.path = Path(os.environ["XDG_RUNTIME_DIR"]) / f"{BURNER}.{session}.json"
+        self.stack, self.names = [], {}
         if self.path.exists():
             saved = json.loads(self.path.read_text())
-            self.stack, self.created = saved["stack"], saved["created"]
+            self.stack = saved["stack"]
+            self.names = {int(workspace_id): name for workspace_id, name in saved["names"].items()}
 
     def save(self):
         temporary = self.path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({"stack": self.stack, "created": self.created}))
+        temporary.write_text(json.dumps({"stack": self.stack, "names": self.names}))
         temporary.replace(self.path)
+
+    def name(self, workspace, name):
+        self.names[workspace["id"]] = name
+        self.save()
+        set_name(workspace["id"], name)
+
+    def forget_departed(self):
+        """Drop windows that were closed or moved off the backburner by hand."""
+        burner = find_burner(workspaces())
+        parked = {w["id"] for w in windows() if burner and w["workspace_id"] == burner["id"]}
+        self.stack = [entry for entry in self.stack if entry[0] in parked]
+
+    def release_names(self):
+        occupied = {w["workspace_id"] for w in windows()}
+        origins = {origin for _, origin in self.stack}
+        for workspace in workspaces():
+            workspace_id, name = workspace["id"], workspace["name"]
+            needed = workspace_id in (occupied if name == BURNER else origins)
+            if name is not None and name == self.names.get(workspace_id) and not needed:
+                unset_name(workspace_id)
+                del self.names[workspace_id]
 
 
 def park(memory):
-    workspaces, windows = query("workspaces"), query("windows")
-    window = next((w for w in windows if w["is_focused"]), None)
+    spaces = workspaces()
+    window = next((w for w in windows() if w["is_focused"]), None)
     if window is None:
         raise Refused("no focused window to park")
-    origin = next(w for w in workspaces if w["id"] == window["workspace_id"])
-    if origin["name"] == BURNER:
+    burner = find_burner(spaces)
+    if burner and window["workspace_id"] == burner["id"]:
         raise Refused("this window is already parked")
 
-    if named(workspaces, BURNER) is None:
-        tail = max((w for w in workspaces if w["output"] == origin["output"]), key=lambda w: w["idx"])
-        action("set-workspace-name", "--workspace", str(tail["idx"]), BURNER)
-        memory.created = True
+    origin = next(w for w in spaces if w["id"] == window["workspace_id"])
+    if burner is None:
+        burner = max((w for w in spaces if w["output"] == origin["output"]), key=lambda w: w["idx"])
+        memory.name(burner, BURNER)
     if origin["name"] is None:
-        origin["name"] = f"{ORIGIN_PREFIX}{origin['id']}"
-        action("set-workspace-name", "--workspace", str(origin["idx"]), origin["name"])
+        memory.name(origin, unused_name(spaces, origin["idx"]))
 
     # Saved before the move, so an interrupted one cannot strand the window.
-    memory.stack.append({"window": window["id"], "origin": origin["name"]})
+    memory.stack.append([window["id"], origin["id"]])
     memory.save()
-    move(window["id"], BURNER)
+    move(window["id"], burner["id"])
 
 
 def recall(memory):
-    workspaces, windows = query("workspaces"), query("windows")
-    burner = named(workspaces, BURNER)
-    parked = {w["id"] for w in windows if burner and w["workspace_id"] == burner["id"]}
-    memory.stack = [entry for entry in memory.stack if entry["window"] in parked]
     if not memory.stack:
         raise Refused("nothing is parked")
-    entry = memory.stack.pop()
-    if named(workspaces, entry["origin"]) is None:
+    window_id, origin_id = memory.stack.pop()
+    if all(w["id"] != origin_id for w in workspaces()):
         raise Refused(f"the window's origin workspace is gone; it stays on {BURNER}")
-    move(entry["window"], entry["origin"])
-
-
-def release_names(memory):
-    """Give back the names this script set and no longer needs."""
-    workspaces, windows = query("workspaces"), query("windows")
-    origins = {entry["origin"] for entry in memory.stack}
-    for workspace in workspaces:
-        name = workspace["name"]
-        if name and name.startswith(ORIGIN_PREFIX) and name not in origins:
-            action("unset-workspace-name", name)
-    burner = named(workspaces, BURNER)
-    if memory.created and burner and all(w["workspace_id"] != burner["id"] for w in windows):
-        action("unset-workspace-name", BURNER)
-        memory.created = False
+    move(window_id, origin_id)
 
 
 def main():
@@ -120,6 +167,7 @@ def main():
     with (Path(os.environ["XDG_RUNTIME_DIR"]) / f"{BURNER}.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         memory = Memory()
+        memory.forget_departed()
         try:
             commands[sys.argv[1]](memory)
         except Refused as refused:
@@ -129,7 +177,7 @@ def main():
                 subprocess.run(["notify-send", "--app-name", BURNER, "Backburner", str(refused)], check=False)
             return 1
         finally:
-            release_names(memory)
+            memory.release_names()
             memory.save()
     return 0
 
