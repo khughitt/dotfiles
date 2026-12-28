@@ -420,21 +420,21 @@ validate kernel, boot, device or other classes.
 ### Dropbox user service environment
 
 - **Scope:** user
-- **Observed:** 2026-09-12
+- **Observed:** 2026-12-28 (first traced 2026-09-12)
 - **Installed path:** `~/.config/systemd/user/dropbox.service.d/override.conf`
-- **Effective value:** `Environment=DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus` on `dropbox.service` (`systemctl --user show -p Environment`)
-- **Inspect:** `systemctl --user show -p DropInPaths -p Environment dropbox.service`
+- **Effective value:** `Environment=DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus` on `dropbox.service` (`systemctl --user show -p Environment`), a unit that is `disabled` and `inactive`: nothing runs with these values
+- **Inspect:** `systemctl --user show -p DropInPaths -p Environment -p ActiveState dropbox.service`; `systemctl --user show -p ActiveState -p DropInPaths app-dropbox@autostart.service` for the unit that does run the client
 - **Mechanism:** a user-manager drop-in extending the packaged `/usr/lib/systemd/user/dropbox.service`; applied when the unit is loaded
 - **Winning source:** the drop-in (`DropInPaths` lists only it)
-- **Purpose:** give the Dropbox client a display and a session bus so its tray and notifications work under the compositor; no comment in the file
+- **Purpose:** give the Dropbox client a display and a session bus so its tray and notifications work under the compositor; no comment in the file. Obsolete: the client runs from the desktop autostart unit `app-dropbox@autostart.service` (`docs/dropbox-git-index.md`), and the user manager already exports the same two values to every unit
 - **Confidence:** partial — purpose inferred from the variables
 - **Package owner:** none (`dropbox` ships the unit, not the drop-in)
-- **Tracked source:** none; adoption filed as `dots-6e8782`
+- **Tracked source:** none, and not to be adopted: the override affects only the disabled packaged unit, so its removal (Restore) is the cleanup
 - **Installed matches source:** n/a
-- **Persistence:** service-managed — read at unit load; a change needs `systemctl --user daemon-reload` and, because a process's environment is fixed at exec, `systemctl --user restart dropbox.service` to take effect
+- **Persistence:** the file persists, and would apply again if `dropbox.service` were enabled or started
 - **Previous value:** no drop-in; not a capture
 - **Vendor default:** no drop-in — the packaged unit sets no environment
-- **Restore:** (1) `rm ~/.config/systemd/user/dropbox.service.d/override.conf && rmdir ~/.config/systemd/user/dropbox.service.d`; (2) `systemctl --user daemon-reload`; (3) `systemctl --user restart dropbox.service` — required, the running process keeps its environment otherwise; (4) readback `systemctl --user show -p Environment dropbox.service` → empty
+- **Restore:** (1) `rm ~/.config/systemd/user/dropbox.service.d/override.conf && rmdir ~/.config/systemd/user/dropbox.service.d`; (2) `systemctl --user daemon-reload`; (3) no restart is needed while the packaged unit stays inactive; (4) readback `systemctl --user show -p Environment dropbox.service` → empty
 - **Validation:** not validated — procedure written, not run
 
 ### atoms-recertify timer
