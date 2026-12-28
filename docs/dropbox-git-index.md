@@ -164,5 +164,5 @@ pgrep -ax dropbox
 dropbox-cli status
 ```
 
-Keep the existing environment drop-ins untouched in case the startup policy
-changes later.
+The packaged `dropbox.service` stays disabled and needs no environment drop-in: the
+user manager already exports the display and the session bus to every unit.

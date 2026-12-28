@@ -241,6 +241,45 @@ await_prompt $(( prompt += 2 ))
 check_press 'type-ahead' 'typed_ahead'
 run 'echo after_clear_x'
 
+# Ctrl-L puts the prompt on the top row, where the redraw after a width change scrolls the
+# old prompt into the history instead of erasing it. Clearing the history loses no output
+# that is still on screen.
+for width in 90 70; do
+  run "echo top_row_$width"
+  tm send-keys C-l
+  sleep 0.2
+  tm resize-window -x $width
+  sleep 0.3
+  check_press "Ctrl-L then resize to $width" "top_row_$width"
+  tm send-keys Enter
+  await_prompt $(( ++prompt ))
+  check_press "Ctrl-L, resize to $width, then bare Enter" "top_row_$width"
+done
+# Widening rewraps long output into fewer rows, so the next command starts higher up.
+run "printf '%02400d\\n' 7"
+tm resize-window -x 160
+sleep 0.3
+check_copy 'echo after_widening' 'after_widening'
+tm resize-window -x 80
+sleep 0.3
+run 'echo kept_on_screen'
+tm clear-history
+tm send-keys Enter
+await_prompt $(( ++prompt ))
+check_press 'clear-history then bare Enter' 'kept_on_screen'
+
+# A redraw while several lines are being typed leaves the cursor below the row the next
+# command is entered at.
+run 'echo prior'
+tm send-keys 'echo a' C-v C-j 'echo b' C-v C-j 'echo c'
+sleep 0.2
+tm send-keys C-l
+sleep 0.2
+tm send-keys C-u C-u C-u C-u C-u
+sleep 0.2
+check_copy 'seq 3' $'1\n2\n3'
+run 'echo after_clear_x'
+
 # Background command in another pane must not disturb the active pane's prompt counter.
 bg_pane=$(tm split-window -d -P -F '#{pane_id}')
 sleep 0.5
