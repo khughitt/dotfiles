@@ -323,6 +323,10 @@ binds {
     Super+BracketLeft { consume-or-expel-window-left; }
     Super+BracketRight { consume-or-expel-window-right; }
 
+    // Park the focused window out of the way without following it; recall the last one parked.
+    Super+B hotkey-overlay-title="Park Window on the Backburner" repeat=false { spawn "~/.config/niri/scripts/backburner" "park"; }
+    Super+Shift+B hotkey-overlay-title="Recall the Last Parked Window" repeat=false { spawn "~/.config/niri/scripts/backburner" "recall"; }
+
     Super+R { switch-preset-column-width; }
     Super+Shift+R { switch-preset-column-width-back; }
     Super+Ctrl+Shift+R { switch-preset-window-height; }
