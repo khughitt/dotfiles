@@ -1,0 +1,10 @@
+[Unit]
+Description=Check every 15 minutes for files that Dropbox has stopped syncing
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Unit=dropbox-stall-watch.service
+
+[Install]
+WantedBy=timers.target

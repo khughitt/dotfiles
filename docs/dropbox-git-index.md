@@ -3,7 +3,8 @@
 Type: guide; document types 1.
 
 This guide covers native index-ignore rules, migration and recovery on synced
-hosts. See [setup](setup.md) for storage/link ownership. Keep Git's normal index
+hosts, how to start and stop the client, and what to do when files stop syncing.
+See [setup](setup.md) for storage/link ownership. Keep Git's normal index
 paths: Git replaces an index by lock-file rename, so marking it once is not
 enough. Post-write hooks race the sync client, wrappers miss other Git callers,
 and conflict cleanup cannot prevent corruption.
@@ -123,6 +124,40 @@ marking it on both paused hosts first protects each host's own copy. Keep the
 outside-Dropbox backups until both hosts pass verification. Recovery copies
 the saved index and its split-index files back while Dropbox is stopped, then
 reapplies the attributes before restarting it.
+
+## When files stop syncing
+
+The client can stop syncing some files while it says `Up to date`, or keep a queue that never
+moves. The other host then lacks them, which for Git objects means a broken repository there.
+
+`dropbox-stall-watch`, run every 15 minutes by its [user timer](setup.md#services-and-git-policy),
+only reports this. It follows the `syncing` status down from the Dropbox folder and
+remembers what it finds. Something counts as stuck after an hour if the client says `Up to
+date`, and after 12 hours whatever the client says. You get one critical notification per stall and
+one reminder a day, and `dotfiles-health` warns meanwhile. A client you stopped is not a stall.
+
+`dropbox-stall-watch --report` prints the stuck items and what to try:
+
+1. Restart the client by the [launch path](#launch-path).
+2. If that does not help and the items are uploads, take the lowest folder that holds the stuck
+   items. Check that nothing uses it, move it to a place outside Dropbox on the same filesystem,
+   wait until the deletion has synced, and move it back:
+
+   ```sh
+   lsof +D <folder>
+   mv <folder> <place outside Dropbox>
+   dropbox-cli status
+   mv <place outside Dropbox> <folder>
+   dropbox-cli filestatus <folder>
+   ```
+
+   If the items stay stuck, do the same with its parent. Never move the whole Dropbox folder: when
+   the items share no other, do this for each item's own folder, or for the item itself.
+
+Limits: no real stall has happened since this was written, so it is not proven that folders read
+`syncing` during one. A stuck folder with thousands of entries and nothing syncing inside it is not
+counted, and with very many stuck items the count is a minimum. If the other host lacks a file and
+nothing was reported, ask about that file: `dropbox-cli filestatus <file>`.
 
 ## Launch path
 

@@ -208,6 +208,10 @@ installer, six launcher links and rendered web/backup units; dotfiles setup does
 not recreate donor links. Use its [runtime rollout guide](https://github.com/mindful-dev/v6/blob/main/docs/guide/local-deployment.md)
 and preview the reviewed candidate's installer before applying it. Installing
 files, starting web and enabling backup are separate operations.
+`dropbox-stall-watch.timer` reports files that Dropbox has
+[stopped syncing](dropbox-git-index.md#when-files-stop-syncing). Setup links it but never enables
+it; on each host with a Dropbox client, run
+`systemctl --user enable --now dropbox-stall-watch.timer`.
 Git-index retention and convergence timers are also linked but never enabled by
 setup. Convergence requires its separately approved rollout after retention;
 health reports prepared state and rejects enabled convergence without working
