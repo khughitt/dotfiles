@@ -38,7 +38,7 @@ installed_version() { pacman -Q "$1" 2>/dev/null | awk '{print $2}' || true; }
 # packages still appear here, with an "[ignored]" suffix that field 4 misses.
 available_version() { pacman -Qu "$1" 2>/dev/null | awk '{print $4}' || true; }
 
-held() { pacman-conf IgnorePkg 2>/dev/null | grep -qxF "$1"; }
+held() { grep -qxF "$1" < <(pacman-conf IgnorePkg 2>/dev/null); }
 
 db_age_days() {
     local mtime now
@@ -114,7 +114,8 @@ cmd_status() {
                 printf '            chore/recertify-%s is pushed, awaiting review\n' "$running"
                 printf '            Run just test-full on that branch in the atoms checkout on this newly certified host; merge only if it passes.\n'
             else
-                printf '            atoms-recertify.timer will pick this up (every 6h)\n'
+                printf '            atoms-recertify.timer retries every 6h while atoms lists one allowlist entry;\n'
+                printf '            with several it refuses, so certify by hand\n'
             fi
         fi
     else
@@ -150,6 +151,18 @@ actionable() {
     return 1
 }
 
+after_unlock() {
+    cat <<'MSG'
+  1. reboot
+  2. while atoms lists one allowlist entry, atoms-recertify.timer runs the
+     sweep 5 min after boot and pushes chore/recertify-<kernel>; with several
+     it refuses, so certify by hand
+  3. review the recertification branch in the atoms checkout on this newly
+     certified host
+  4. run just test-full on that branch; merge only if it passes
+MSG
+}
+
 cmd_unlock() {
     local dry=0 sync take
     if [ "${1:-}" = "--dry-run" ]; then
@@ -166,9 +179,8 @@ cmd_unlock() {
 
     if [ "$dry" -eq 1 ]; then
         printf 'Would run:\n  %s\n  %s\n' "${sync[*]}" "${take[*]}"
-        printf '\nThen reboot. atoms-recertify.timer runs the sweep 5 min after\n'
-        printf 'boot and pushes chore/recertify-<new kernel> for review.\n'
-        printf 'On that branch in the atoms checkout on this newly certified host, run just test-full; merge only if it passes.\n'
+        printf '\nThen:\n'
+        after_unlock
         return 0
     fi
 
@@ -178,10 +190,7 @@ cmd_unlock() {
     "${take[@]}"
 
     printf '\nKernel released. Next:\n'
-    printf '  1. reboot\n'
-    printf '  2. atoms-recertify.timer runs the sweep 5 min after boot\n'
-    printf '  3. review chore/recertify-<kernel> in the atoms checkout on this newly certified host\n'
-    printf '  4. run just test-full on that branch; merge only if it passes\n'
+    after_unlock
 }
 
 # PostTransaction hook: linux and linux-headers must never diverge, or every

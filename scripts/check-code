@@ -5,6 +5,3 @@ source lib/dotfiles-check-data.bash
 
 echo "shellcheck"
 shellcheck -x "${bash_files[@]}"
-python3 tests/opencode_config_migrate_test.py
-python3 tests/opencode_theme_fallback_test.py
-python3 tests/noctalia_agent_themes_test.py

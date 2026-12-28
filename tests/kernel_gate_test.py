@@ -172,6 +172,15 @@ def test_status_says_so_loudly_when_the_gate_is_missing(gate):
     assert "the gate is not in place" in result.stdout
 
 
+def test_status_sees_the_pin_when_pacman_conf_outlives_the_match(gate, tmp_path):
+    # Under pipefail an early-exiting reader kills the writer with SIGPIPE, and
+    # a pinned package would read as not held.
+    stub = tmp_path / "bin" / "pacman-conf"
+    stub.write_text("#!/usr/bin/env bash\nprintf 'linux\\nlinux-headers\\n'\nexec seq 1 200000\n")
+    result = gate("status")
+    assert "linux linux-headers (IgnorePkg)" in result.stdout
+
+
 def test_status_reports_a_pending_reboot(gate):
     result = gate("status", BOOT_KERNEL="7.2.2-arch1-1")
     assert "REBOOT PENDING" in result.stdout
@@ -188,6 +197,10 @@ def test_status_flags_a_stale_certification(gate, tmp_path):
     repo = certified_repo(tmp_path, "7.1.10-arch1-1")
     result = gate("status", atoms_repo=repo)
     assert "STALE" in result.stdout
+    # The sweep refuses while atoms lists several allowlist entries, so the
+    # timer alone is not a promise that certification will happen.
+    assert "atoms-recertify.timer" in result.stdout
+    assert "certify by hand" in result.stdout
 
 
 def test_status_skips_the_certification_check_without_a_repo(gate):
@@ -205,6 +218,18 @@ def test_unlock_dry_run_changes_nothing(gate):
     assert "pacman -Syu" in result.stdout
     assert "pacman -S --needed linux linux-headers" in result.stdout
     assert gate.calls() == ""
+
+
+@pytest.mark.parametrize("args", [["unlock", "--dry-run"], ["unlock"]])
+def test_unlock_says_when_the_sweep_needs_a_person(gate, tmp_path, args):
+    sudo = tmp_path / "bin" / "sudo"
+    sudo.write_text("#!/usr/bin/env bash\nexit 0\n")
+    sudo.chmod(0o755)
+    result = gate(*args)
+    assert result.returncode == 0
+    assert "atoms-recertify.timer" in result.stdout
+    assert "certify by hand" in result.stdout
+    assert "just test-full" in result.stdout
 
 
 def test_unlock_rejects_an_unknown_option(gate):

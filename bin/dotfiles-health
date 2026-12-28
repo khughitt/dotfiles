@@ -178,7 +178,7 @@ check_records_pack() {
         fail "records-pack.service failed; see journalctl --user -u records-pack.service"
     fi
     repo="$(sed -n 's/^WorkingDirectory=//p' "$unit")"
-    expire="$(git -C "$repo" config --get gc.pruneExpire)" || expire=unset
+    expire="$(git -C "$repo" config --get gc.pruneExpire)" || expire="unset"
     if [[ "$expire" == never ]]; then
         pass "records repository keeps unreachable objects"
     else

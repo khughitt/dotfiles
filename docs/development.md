@@ -48,14 +48,15 @@ an explicit affected integration check before live use. Run worktree code by its
 own path; never repoint a shared launcher to test it.
 
 The validated [.tt.toml](../.tt.toml) disables automatic broad requests for
-`test`, `check-code` and `test-portable`. A skip starts no child and records a null
+`test` and `test-portable`. A skip starts no child and records a null
 outcome: it is not a pass. Missing policy enables broad work; invalid policy fails.
-Focused checks and `just check-hygiene` always run. Hygiene includes format/source
+Focused checks, `just check-hygiene` and `just check-code` (ShellCheck over the
+Bash sources, so `shellcheck` must be installed) always run, and the pre-commit hook runs both gates. Hygiene includes format/source
 syntax, links/modelines, promoted-glass consistency, generated guide regions and
 private task-record checks. Known failures still need an explicit disposition.
 
-Deliberate broad checks are `just test-full`, `TT_FORCE=1 just test-portable`, and
-`TT_FORCE=1 just check`. The full test route runs Python discovery and the Zsh
+Deliberate broad checks are `just test-full` and `TT_FORCE=1 just test-portable`.
+The full test route runs Python discovery and the Zsh
 scripts listed in `scripts/test-suite.py`, including nested Neovim. Supplementary
 Noctalia checks are separate.
 `gate` composes check/test; `verify` additionally checks actual host health. A

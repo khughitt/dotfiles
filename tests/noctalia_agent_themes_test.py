@@ -19,6 +19,7 @@ def load_jsonc(path):
     return json.loads("\n".join(
         line for line in lines if not line.lstrip().startswith("//")))
 
+
 PLACEHOLDER = re.compile(r"{{colors\.([a-z0-9_]+)\.default\.hex}}")
 NOCTALIA_ROLES = frozenset(
     """
@@ -51,56 +52,55 @@ def render(path: Path) -> bytes:
     return text.encode()
 
 
-claude_path = ROOT / "noctalia/templates/claude.json"
-claude_source = json.loads(claude_path.read_text())
-assert claude_source["overrides"]["diffAdded"] == "#022800"
-assert claude_source["overrides"]["diffAddedDimmed"] == "#022800"
-assert claude_source["overrides"]["diffRemoved"] == "#3d0100"
-assert claude_source["overrides"]["diffRemovedDimmed"] == "#3d0100"
-assert claude_source["overrides"]["selectionBg"] == (
-    "{{colors.primary_container.default.hex}}"
-)
+def test_claude_theme():
+    claude_path = ROOT / "noctalia/templates/claude.json"
+    overrides = json.loads(claude_path.read_text())["overrides"]
+    assert overrides["diffAdded"] == "#022800"
+    assert overrides["diffAddedDimmed"] == "#022800"
+    assert overrides["diffRemoved"] == "#3d0100"
+    assert overrides["diffRemovedDimmed"] == "#3d0100"
+    assert overrides["selectionBg"] == "{{colors.primary_container.default.hex}}"
 
-claude = json.loads(render(claude_path))
-assert claude["name"] == "Noctalia"
-assert claude["base"] == "dark"
-assert {
-    "claude",
-    "text",
-    "inactive",
-    "success",
-    "error",
-    "warning",
-    "promptBorder",
-    "planMode",
-    "diffAdded",
-    "diffRemoved",
-} <= claude["overrides"].keys()
+    claude = json.loads(render(claude_path))
+    assert claude["name"] == "Noctalia"
+    assert claude["base"] == "dark"
+    assert {
+        "claude",
+        "text",
+        "inactive",
+        "success",
+        "error",
+        "warning",
+        "promptBorder",
+        "planMode",
+        "diffAdded",
+        "diffRemoved",
+    } <= claude["overrides"].keys()
 
-codex = plistlib.loads(render(ROOT / "noctalia/templates/codex.tmTheme"))
-assert codex["name"] == "Noctalia"
-assert codex["settings"][0]["settings"]["foreground"].startswith("#")
-assert codex["settings"][0]["settings"]["background"].startswith("#")
-assert any("comment" in entry.get("scope", "") for entry in codex["settings"])
-assert any("keyword" in entry.get("scope", "") for entry in codex["settings"])
-assert any("string" in entry.get("scope", "") for entry in codex["settings"])
-codex_scopes = {
-    entry["scope"]: entry["settings"]
-    for entry in codex["settings"]
-    if "scope" in entry
-}
-assert codex_scopes["markup.inserted"]["background"] == "#022800"
-assert codex_scopes["markup.deleted"]["background"] == "#3d0100"
 
-opencode_server = load_jsonc(ROOT / "opencode/opencode.json")
-opencode_cli = load_jsonc(ROOT / "opencode/cli.json")
-assert "tui" not in opencode_server
-assert opencode_cli["theme"]["name"] == "noctalia"
+def test_codex_theme():
+    codex = plistlib.loads(render(ROOT / "noctalia/templates/codex.tmTheme"))
+    assert codex["name"] == "Noctalia"
+    assert codex["settings"][0]["settings"]["foreground"].startswith("#")
+    assert codex["settings"][0]["settings"]["background"].startswith("#")
+    for scope in ["comment", "keyword", "string"]:
+        assert any(scope in entry.get("scope", "") for entry in codex["settings"]), scope
+    scopes = {
+        entry["scope"]: entry["settings"]
+        for entry in codex["settings"]
+        if "scope" in entry
+    }
+    assert scopes["markup.inserted"]["background"] == "#022800"
+    assert scopes["markup.deleted"]["background"] == "#3d0100"
 
-crush_lines = (ROOT / "crush/crushrc").read_text().splitlines()
-assert crush_lines.count("option ui transparent true") == 1
 
-root_ignore = (ROOT / ".gitignore").read_text().splitlines()
-assert root_ignore.count("opencode/themes/noctalia.json") == 1
+def test_opencode_selects_the_generated_theme():
+    assert "tui" not in load_jsonc(ROOT / "opencode/opencode.json")
+    assert load_jsonc(ROOT / "opencode/cli.json")["theme"]["name"] == "noctalia"
+    root_ignore = (ROOT / ".gitignore").read_text().splitlines()
+    assert root_ignore.count("opencode/themes/noctalia.json") == 1
 
-print("OK noctalia agent themes")
+
+def test_crush_is_transparent():
+    crush_lines = (ROOT / "crush/crushrc").read_text().splitlines()
+    assert crush_lines.count("option ui transparent true") == 1
