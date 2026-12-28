@@ -1,2 +1,2 @@
 automatic_broad = false
-broad_targets = ["test", "check-code", "test-portable"]
+broad_targets = ["test", "test-portable"]

@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
+"""opencode-config-migrate moves runtime state out of the tracked directory.
+
+It must either activate the local layout completely or change nothing.
+"""
+
 import hashlib
 import io
 import os
 import runpy
 import subprocess
 import sys
-import tempfile
 from contextlib import redirect_stderr
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 MIGRATE = ROOT / "bin/opencode-config-migrate"
@@ -35,33 +42,71 @@ def snapshot(root):
     return result
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    base = Path(tmp)
-    source = base / "physical/dotfiles/opencode"
-    alias_root = base / "home/d"
-    local = base / "home/.config/opencode.local"
-    config = base / "home/.config/opencode"
-    theme = base / "home/.cache/noctalia/nvim-glass/current/opencode-theme.json"
+@pytest.fixture
+def layout(tmp_path):
+    """A tracked OpenCode directory that the config path still links to."""
+    paths = SimpleNamespace(
+        tracked=tmp_path / "repo/opencode",
+        runtime=tmp_path / "runtime",
+        local=tmp_path / "home/.config/opencode.local",
+        config=tmp_path / "home/.config/opencode",
+        theme=tmp_path / "theme.json",
+        outside=tmp_path / "outside",
+    )
+    write(paths.tracked / "opencode.json", "{}\n")
+    write(paths.tracked / "cli.json", "{}\n")
+    paths.config.parent.mkdir(parents=True)
+    paths.config.symlink_to(paths.tracked, target_is_directory=True)
+    return paths
+
+
+def migrate(paths, runtime=None):
+    return subprocess.run(
+        [MIGRATE, paths.tracked, runtime or paths.runtime, paths.config, paths.local, paths.theme],
+        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        env={"PATH": os.environ["PATH"], "HOME": str(paths.config.parent.parent)})
+
+
+def refuse(paths, runtime=None):
+    """Run a migration that must fail and leave every tree as it was."""
+    trees = [paths.tracked, paths.runtime, paths.local, paths.config, paths.outside]
+    before = [snapshot(tree) for tree in trees]
+    result = migrate(paths, runtime)
+    assert result.returncode != 0, "the migration was accepted"
+    assert [snapshot(tree) for tree in trees] == before
+    return result.stdout
+
+
+def test_moves_runtime_state_and_accepts_a_rerun(tmp_path):
+    source = tmp_path / "physical/dotfiles/opencode"
+    alias_root = tmp_path / "home/d"
+    paths = SimpleNamespace(
+        tracked=source,
+        local=tmp_path / "home/.config/opencode.local",
+        config=tmp_path / "home/.config/opencode",
+        theme=tmp_path / "home/.cache/noctalia/nvim-glass/current/opencode-theme.json",
+    )
     source.mkdir(parents=True)
     alias_root.parent.mkdir(parents=True)
-    alias_root.symlink_to(base / "physical/dotfiles", target_is_directory=True)
-    config.parent.mkdir(parents=True)
-    config.symlink_to(alias_root / "opencode", target_is_directory=True)
+    alias_root.symlink_to(tmp_path / "physical/dotfiles", target_is_directory=True)
+    paths.config.parent.mkdir(parents=True)
+    paths.config.symlink_to(alias_root / "opencode", target_is_directory=True)
     write(source / "opencode.json", "{}\n")
     write(source / "cli.json", "{}\n")
     write(source / "package.json", "same\n")
     write(source / ".gitignore", "runtime ignore\n")
     write(source / "node_modules/pkg/index.js", "runtime\n")
     write(source / "themes/noctalia.json", "obsolete\n")
+    local = paths.local
     write(local / "package.json", "same\n")
     write(local / "destination-only", "keep\n")
 
-    subprocess.run(
-        [MIGRATE, source, source, config, local, theme], check=True, text=True)
-    assert config.is_symlink() and config.resolve() == local.resolve()
+    result = migrate(paths, runtime=source)
+    assert result.returncode == 0, result.stdout
+    assert paths.config.is_symlink() and paths.config.resolve() == local.resolve()
     assert (local / "opencode.json").resolve() == (source / "opencode.json").resolve()
     assert (local / "cli.json").resolve() == (source / "cli.json").resolve()
-    assert os.readlink(local / "themes/noctalia.json") == str(theme)
+    assert os.readlink(local / "themes/noctalia.json") == str(paths.theme)
     assert (local / "node_modules/pkg/index.js").read_text() == "runtime\n"
     assert (local / ".gitignore").read_text() == "runtime ignore\n"
     assert (local / "destination-only").read_text() == "keep\n"
@@ -73,205 +118,80 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (source / "cli.json").is_file()
 
     # Reruns accept the already-active layout.
-    subprocess.run(
-        [MIGRATE, source, source, config, local, theme], check=True, text=True)
+    result = migrate(paths, runtime=source)
+    assert result.returncode == 0, result.stdout
 
-with tempfile.TemporaryDirectory() as tmp:
-    base = Path(tmp)
-    source = base / "repo/opencode"
-    local = base / "home/.config/opencode.local"
-    config = base / "home/.config/opencode"
-    theme = base / "home/.cache/noctalia/nvim-glass/current/opencode-theme.json"
-    write(source / "opencode.json", "{}\n")
-    write(source / "cli.json", "{}\n")
-    write(source / "one", "source one\n")
-    write(source / "two", "source two\n")
-    write(local / "one", "destination one\n")
-    write(local / "two", "destination two\n")
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.symlink_to(source, target_is_directory=True)
-    before_source = snapshot(source)
-    before_local = snapshot(local)
-    before_config = snapshot(config)
-    result = subprocess.run(
-        [MIGRATE, source, source, config, local, theme], text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    assert result.returncode != 0
-    assert "one" in result.stdout and "two" in result.stdout, result.stdout
-    assert snapshot(source) == before_source
-    assert snapshot(local) == before_local
-    assert snapshot(config) == before_config
 
-case_spelling_errors = []
-for source_path, destination_path in (
-        ("Same", "same"),
-        ("Tree/source-only", "tree/destination-only"),
-):
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        tracked = base / "repo/opencode"
-        runtime = base / "runtime"
-        local = base / "home/.config/opencode.local"
-        config = base / "home/.config/opencode"
-        theme = base / "theme.json"
-        write(tracked / "opencode.json", "{}\n")
-        write(tracked / "cli.json", "{}\n")
-        write(runtime / source_path, "same\n")
-        write(local / destination_path, "same\n")
-        config.parent.mkdir(parents=True, exist_ok=True)
-        config.symlink_to(tracked, target_is_directory=True)
-        before_runtime = snapshot(runtime)
-        before_local = snapshot(local)
-        before_config = snapshot(config)
-        result = subprocess.run(
-            [MIGRATE, tracked, runtime, config, local, theme], text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        source_root = source_path.split("/", 1)[0]
-        destination_root = destination_path.split("/", 1)[0]
-        if result.returncode == 0:
-            case_spelling_errors.append(
-                f"case-equivalent {source_root}/{destination_root} paths were accepted")
-        if source_root not in result.stdout or destination_root not in result.stdout:
-            case_spelling_errors.append(
-                f"case spellings were not both reported: {result.stdout!r}")
-        if snapshot(runtime) != before_runtime:
-            case_spelling_errors.append(f"{source_root} runtime state was mutated")
-        if snapshot(local) != before_local:
-            case_spelling_errors.append(f"{destination_root} local state was mutated")
-        if snapshot(config) != before_config:
-            case_spelling_errors.append("config link was mutated")
-assert not case_spelling_errors, "\n".join(case_spelling_errors)
+def test_refuses_divergent_files_and_names_them_all(layout):
+    write(layout.tracked / "one", "source one\n")
+    write(layout.tracked / "two", "source two\n")
+    write(layout.local / "one", "destination one\n")
+    write(layout.local / "two", "destination two\n")
+    output = refuse(layout, runtime=layout.tracked)
+    assert "one" in output and "two" in output, output
 
-with tempfile.TemporaryDirectory() as tmp:
-    base = Path(tmp)
-    tracked = base / "repo/opencode"
-    runtime = base / "runtime"
-    local = base / "home/.config/opencode.local"
-    config = base / "home/.config/opencode"
-    theme = base / "theme.json"
-    write(tracked / "opencode.json", "{}\n")
-    write(tracked / "cli.json", "{}\n")
-    write(runtime / "changing", "before\n")
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.symlink_to(tracked, target_is_directory=True)
 
-    migrate = runpy.run_path(str(MIGRATE))
+@pytest.mark.parametrize("source_path,destination_path", [
+    ("Same", "same"),
+    ("Tree/source-only", "tree/destination-only"),
+])
+def test_refuses_paths_that_differ_only_in_case(layout, source_path, destination_path):
+    write(layout.runtime / source_path, "same\n")
+    write(layout.local / destination_path, "same\n")
+    output = refuse(layout)
+    assert source_path.split("/", 1)[0] in output, output
+    assert destination_path.split("/", 1)[0] in output, output
+
+
+def test_refuses_divergent_paths_that_differ_only_in_case(layout):
+    write(layout.runtime / "Foo", "source\n")
+    write(layout.local / "foo", "destination\n")
+    output = refuse(layout)
+    assert "Foo" in output and "foo" in output, output
+
+
+def test_a_source_change_during_activation_is_kept_and_does_not_block(layout, monkeypatch):
+    write(layout.runtime / "changing", "before\n")
+    script = runpy.run_path(str(MIGRATE))
     original_replace = os.replace
-    original_argv = sys.argv
-    mutated_source = None
+    mutated = []
 
     def replace_then_mutate(source, destination):
-        global mutated_source
         original_replace(source, destination)
-        write(runtime / "changing", "after\n")
-        write(runtime / "new", "new\n")
-        mutated_source = snapshot(runtime)
+        write(layout.runtime / "changing", "after\n")
+        write(layout.runtime / "new", "new\n")
+        mutated.append(snapshot(layout.runtime))
 
+    monkeypatch.setattr(os, "replace", replace_then_mutate)
+    monkeypatch.setattr(sys, "argv", [str(MIGRATE), *map(str, (
+        layout.tracked, layout.runtime, layout.config, layout.local, layout.theme))])
     stderr = io.StringIO()
     exit_status = 0
-    try:
-        migrate["os"].replace = replace_then_mutate
-        sys.argv = [str(MIGRATE), *(str(path) for path in (
-            tracked, runtime, config, local, theme))]
-        with redirect_stderr(stderr):
-            try:
-                migrate["main"]()
-            except SystemExit as exc:
-                exit_status = exc.code
-    finally:
-        migrate["os"].replace = original_replace
-        sys.argv = original_argv
+    with redirect_stderr(stderr):
+        try:
+            script["main"]()
+        except SystemExit as exc:
+            exit_status = exc.code
 
     assert exit_status == 0, "concurrent source mutation blocked activation"
-    assert config.is_symlink() and config.resolve() == local.resolve(), \
+    assert layout.config.is_symlink() and layout.config.resolve() == layout.local.resolve(), \
         "post-commit source mutation rolled back the config link"
-    assert (local / "changing").read_text() == "before\n"
-    assert snapshot(runtime) == mutated_source, "concurrent source data was discarded"
+    assert (layout.local / "changing").read_text() == "before\n"
+    assert mutated and snapshot(layout.runtime) == mutated[-1], "concurrent source data was discarded"
     assert not stderr.getvalue(), stderr.getvalue()
 
-ancestor_errors = []
-for ancestor_kind in ("file", "symlink"):
-    with tempfile.TemporaryDirectory() as tmp:
-        base = Path(tmp)
-        tracked = base / "repo/opencode"
-        runtime = base / "runtime"
-        local = base / "home/.config/opencode.local"
-        config = base / "home/.config/opencode"
-        theme = base / "theme.json"
-        outside = base / "outside"
-        write(tracked / "opencode.json", "{}\n")
-        write(tracked / "cli.json", "{}\n")
-        config.parent.mkdir(parents=True, exist_ok=True)
-        config.symlink_to(tracked, target_is_directory=True)
-        if ancestor_kind == "file":
-            write(local / "themes", "keep\n")
-        else:
-            local.mkdir(parents=True)
-            outside.mkdir()
-            (local / "themes").symlink_to(outside, target_is_directory=True)
-        before_local = snapshot(local)
-        before_config = snapshot(config)
-        before_outside = snapshot(outside)
-        result = subprocess.run(
-            [MIGRATE, tracked, runtime, config, local, theme], text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if result.returncode == 0:
-            ancestor_errors.append(f"{ancestor_kind} ancestor was accepted")
-        if "themes" not in result.stdout:
-            ancestor_errors.append(
-                f"{ancestor_kind} ancestor was not reported: {result.stdout!r}")
-        if snapshot(local) != before_local:
-            ancestor_errors.append(f"{ancestor_kind} ancestor mutated local state")
-        if snapshot(config) != before_config:
-            ancestor_errors.append(f"{ancestor_kind} ancestor mutated config link")
-        if snapshot(outside) != before_outside:
-            ancestor_errors.append(f"{ancestor_kind} ancestor wrote outside local")
-assert not ancestor_errors, "\n".join(ancestor_errors)
 
-with tempfile.TemporaryDirectory() as tmp:
-    base = Path(tmp)
-    tracked = base / "repo/opencode"
-    local = base / "home/.config/opencode.local"
-    config = base / "home/.config/opencode"
-    theme = base / "theme.json"
-    write(tracked / "opencode.json", "{}\n")
-    write(tracked / "cli.json", "{}\n")
-    write(local / "payload", "keep\n")
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.symlink_to(tracked, target_is_directory=True)
-    before_local = snapshot(local)
-    before_config = snapshot(config)
-    result = subprocess.run(
-        [MIGRATE, tracked, local, config, local, theme], text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    assert result.returncode != 0, "runtime/local root alias was accepted"
-    assert str(local) in result.stdout, result.stdout
-    assert snapshot(local) == before_local
-    assert snapshot(config) == before_config
+@pytest.mark.parametrize("ancestor", ["file", "symlink"])
+def test_refuses_a_themes_ancestor_that_is_not_a_directory(layout, ancestor):
+    if ancestor == "file":
+        write(layout.local / "themes", "keep\n")
+    else:
+        layout.local.mkdir()
+        layout.outside.mkdir()
+        (layout.local / "themes").symlink_to(layout.outside, target_is_directory=True)
+    assert "themes" in refuse(layout)
 
-with tempfile.TemporaryDirectory() as tmp:
-    base = Path(tmp)
-    tracked = base / "repo/opencode"
-    runtime = base / "runtime"
-    local = base / "home/.config/opencode.local"
-    config = base / "home/.config/opencode"
-    theme = base / "theme.json"
-    write(tracked / "opencode.json", "{}\n")
-    write(tracked / "cli.json", "{}\n")
-    write(runtime / "Foo", "source\n")
-    write(local / "foo", "destination\n")
-    config.parent.mkdir(parents=True, exist_ok=True)
-    config.symlink_to(tracked, target_is_directory=True)
-    before_runtime = snapshot(runtime)
-    before_local = snapshot(local)
-    before_config = snapshot(config)
-    result = subprocess.run(
-        [MIGRATE, tracked, runtime, config, local, theme], text=True,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    assert result.returncode != 0, "case-equivalent divergent paths were accepted"
-    assert "Foo" in result.stdout and "foo" in result.stdout, result.stdout
-    assert snapshot(runtime) == before_runtime
-    assert snapshot(local) == before_local
-    assert snapshot(config) == before_config
 
-print("OK opencode config migration")
+def test_refuses_the_local_directory_as_its_own_runtime(layout):
+    write(layout.local / "payload", "keep\n")
+    assert str(layout.local) in refuse(layout, runtime=layout.local)

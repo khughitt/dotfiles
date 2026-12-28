@@ -20,14 +20,14 @@ zsh and nvim, with literal argument forwarding. Run `just check-hygiene` for
 mandatory ops-check, format, syntax, link/modeline, promoted-glass, guide and record checks.
 Use `just docs` after changing identity; `python3 tools/ops-docs check` checks drift.
 
-The validated `.tt.toml` disables automatic broad test, check-code and
-portable-test requests. Skips start no child, record null outcomes and are never
-passes. Missing policy enables broad work; invalid policy fails. Focused checks
-and hygiene always run; prose-only changes need no new tests. Incomplete automatic
+The validated `.tt.toml` disables automatic broad test and portable-test
+requests. Skips start no child, record null outcomes and are never
+passes. Missing policy enables broad work; invalid policy fails. Focused checks,
+hygiene and `just check-code` (ShellCheck) always run; prose-only changes need no new tests. Incomplete automatic
 integration coverage and delayed discovery are accepted for this personal config.
 Known failures still require a fix or explicit disposition.
 
-Deliberate full verification uses `just test-full`, `TT_FORCE=1 just check`, or
+Deliberate full verification uses `just test-full` or
 `TT_FORCE=1 just test-portable`. No fast selector is claimed. For shell/editor
 bootstrap, setup, hooks, Noctalia or host interaction changes, select an affected
 explicit integration check before live use. A policy skip proves neither suite
