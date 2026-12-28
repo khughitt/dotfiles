@@ -57,8 +57,8 @@ def unset_name(workspace_id):
 def move(window_id, workspace_id):
     """Move a window and wait until niri shows it there.
 
-    niri reports success for an action that matched nothing, and answers queries from a
-    state it refreshes shortly after an action.
+    niri reports success for an action that matched nothing, and a window can close before it
+    is moved. The wait is a precaution in case the state niri reports lags behind its actions.
     """
     request({"Action": {"MoveWindowToWorkspace": {
         "window_id": window_id, "reference": {"Id": workspace_id}, "focus": False}}})
@@ -177,6 +177,7 @@ def main():
                 subprocess.run(["notify-send", "--app-name", BURNER, "Backburner", str(refused)], check=False)
             return 1
         finally:
+            memory.forget_departed()  # a window that closed while it was being parked
             memory.release_names()
             memory.save()
     return 0
