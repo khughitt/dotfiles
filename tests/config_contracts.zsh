@@ -84,7 +84,7 @@ test_bash_config_is_native_and_minimal() {
         [[ "$HISTCONTROL" == ignoreboth:erasedups ]]
         [[ "$HISTSIZE" == 10000 ]]
         [[ "$HISTFILESIZE" == 100000 ]]
-        [[ "$PROMPT_COMMAND" == "history -a; history -n" ]]
+        [[ "$PROMPT_COMMAND" == __bash_sync_history ]]
         shopt -q histappend
         shopt -q checkwinsize
         [[ "$PS1" == "$1" ]]
@@ -93,7 +93,7 @@ test_bash_config_is_native_and_minimal() {
         forward=$(bind -q history-search-forward)
         [[ "$backward" == *"$2"* && "$backward" == *"$3"* ]]
         [[ "$forward" == *"$4"* && "$forward" == *"$5"* ]]
-      ' bash '\[\e[36m\]\w\[\e[33m\]\$\[\e[0m\] ' '\eOA' '\e[A' '\eOB' '\e[B' \
+      ' bash '\[\e[35m\]bash \[\e[36m\]\w\[\e[33m\]\$\[\e[0m\] ' '\eOA' '\e[A' '\eOB' '\e[B' \
       2>/dev/null; then
     fail "bashrc should configure the native interactive environment"
   fi
