@@ -280,17 +280,17 @@ validate kernel, boot, device or other classes.
 ### Core dump storage
 
 - **Scope:** system
-- **Observed:** 2026-12-22
+- **Observed:** 2026-12-28
 - **Installed path:** `/etc/systemd/coredump.conf.d/50-titan.conf`, `/etc/systemd/system/systemd-coredump@.service.d/50-titan.conf`, and one bind line in `/etc/fstab`
 - **Effective value:** `/mnt/ssd2/coredump` bind-mounted on `/var/lib/systemd/coredump`; `ProcessSizeMax=16G`, `ExternalSizeMax=16G`, `MaxUse=32G`, `KeepFree=40G`; dumps expire after two weeks; the dump service has no `RequiresMountsFor=` on the store
 - **Inspect:** `findmnt /var/lib/systemd/coredump; systemd-analyze cat-config systemd/coredump.conf | grep '^[A-Z]'; systemctl show systemd-coredump@x.service -p RequiresMountsFor; du -sh /var/lib/systemd/coredump`
 - **Mechanism:** the kernel pipes each crash to `systemd-coredump` (`kernel.core_pattern`), which reads the drop-in per dump, stores the compressed dump and removes old ones beyond `MaxUse=` or `KeepFree=`; `systemd-tmpfiles-clean.timer` applies the expiry daily; `systemd-fstab-generator` creates the bind mount; the service drop-in replaces the packaged `StateDirectory=` with `ReadWritePaths=`, because `StateDirectory=` would make the mount a requirement of every dump service
 - **Winning source:** `/etc/systemd/coredump.conf.d/50-titan.conf` over the all-commented `/etc/systemd/coredump.conf`; `core_pattern` from `/usr/lib/sysctl.d/50-coredump.conf`; the expiry from `/usr/lib/tmpfiles.d/systemd.conf`
-- **Purpose:** keep dumps off the root disk and allow more than the stock 4 GiB, with limits stated; when `/mnt/ssd2` is not mounted, the service drop-in lets dumps go to the root disk, where `KeepFree=` protects it; without that drop-in a crash would leave neither a dump nor a journal entry. A process whose own core limit is 0 leaves only a journal entry
-- **Confidence:** traced
+- **Purpose:** keep dumps off the root disk and allow more than the stock 4 GiB, with limits stated; when `/mnt/ssd2` is not mounted, the service drop-in lets dumps go to the root disk, where `KeepFree=` protects it; without that drop-in a crash would leave neither a dump nor a journal entry. Dumps stored on the root disk meanwhile are hidden once the mount returns: `coredumpctl` calls them missing, and neither the limits nor the expiry reaches them, so up to 32G can stay on `/`. To see them, bind-mount `/` on an empty directory (`sudo mount --bind / DIR`) and look in `DIR/var/lib/systemd/coredump`. A process whose own core limit is 0 leaves only a journal entry; `sudo` sets that limit on what it starts
+- **Confidence:** traced; installed 2026-12-28, when test crashes were stored and readable both without the mount and with it
 - **Package owner:** none
 - **Tracked source:** `hosts/titan/etc/systemd/system/systemd-coredump@.service.d/50-titan.conf` and `hosts/titan/etc/systemd/coredump.conf.d/50-titan.conf`; the fstab line is not adopted (see Mount options)
-- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Installed matches source:** yes (`just drift`, 2026-12-28)
 - **Persistence:** service-managed — `coredump.conf.d` is read for every dump; the unit drop-in and the fstab line take effect at `daemon-reload`; the mount returns at boot
 - **Previous value:** no drop-ins and no bind mount: dumps on the root disk under the vendor defaults, 3.4 GiB stored on 2026-12-22
 - **Vendor default:** `ProcessSizeMax=32G`, `ExternalSizeMax=32G`, `MaxUse=` 10 % and `KeepFree=` 15 % of the disk, each capped at 4 GiB (`coredump.conf(5)`, systemd 262.3-1)
