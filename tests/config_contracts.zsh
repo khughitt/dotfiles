@@ -334,4 +334,19 @@ test_niri_config_omits_retired_fcitx_env() {
     fail "niri/config.kdl still sets retired fcitx input-method variables"
 }
 
+test_niri_prism_include_follows_catchall_background_effect() {
+  local niri="${repo_root}/niri/config.kdl"
+  local prism_lines prism_line blur_line
+
+  prism_lines=$(rg -n -F 'include "./prism.kdl"' "$niri" | cut -d: -f1)
+  [[ "$(printf '%s\n' "$prism_lines" | wc -l)" -eq 1 ]] || \
+    fail "expected exactly one include \"./prism.kdl\" in niri/config.kdl"
+  prism_line="$prism_lines"
+
+  blur_line=$(rg -n '^\s*blur true\b' "$niri" | tail -n 1 | cut -d: -f1)
+  [[ -n "$blur_line" ]] || fail "expected catch-all blur true rule in niri/config.kdl"
+  (( prism_line > blur_line )) || \
+    fail "include \"./prism.kdl\" (line ${prism_line}) must follow blur true (line ${blur_line}) so Prism's terminal blur false wins"
+}
+
 run_suite_cases "${0:A}" "config contract tests" "$@"

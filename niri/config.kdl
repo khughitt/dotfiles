@@ -3,7 +3,6 @@
 // Niri is the only compositor this tree configures. Noctalia owns wallpaper,
 // shell widgets, and generated colors; Niri owns compositor behavior.
 
-include "./prism.kdl"
 include "~/.local/state/niri/host.kdl"
 
 
@@ -378,6 +377,10 @@ binds {
     Super+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }
     Super+Shift+P { power-off-monitors; }
 }
+
+// Keep Prism's terminal glass rules after catch-all background-effect rules so
+// its `blur false` wins and does not disable view-tilt or elastic-drag.
+include "./prism.kdl"
 
 // Keep generated palette values after tracked layout defaults so they win.
 include "./noctalia.kdl"
