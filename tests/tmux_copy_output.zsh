@@ -255,6 +255,21 @@ for width in 90 70; do
   await_prompt $(( ++prompt ))
   check_press "Ctrl-L, resize to $width, then bare Enter" "top_row_$width"
 done
+# A resize while a command runs redraws no prompt: the next prompt is a real one, also
+# when the screen has room for it and nothing scrolls. The loop above left 70 columns.
+tm send-keys C-l
+sleep 0.2
+tm send-keys 'sleep 1; echo resized_while_running' Enter
+sleep 0.4
+tm resize-window -x 60
+await_prompt $(( ++prompt ))
+check_press 'resize while running' 'resized_while_running'
+tm send-keys Enter
+await_prompt $(( ++prompt ))
+check_press 'resize while running, then bare Enter' 'resized_while_running'
+tm resize-window -x 80
+sleep 0.3
+
 # Widening rewraps long output into fewer rows, so the next command starts higher up.
 run "printf '%02400d\\n' 7"
 tm resize-window -x 160
