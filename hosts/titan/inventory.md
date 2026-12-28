@@ -31,6 +31,7 @@ validate kernel, boot, device or other classes.
 | /etc/pacman.d/hooks/65-kernel-headers-sync.hook | kernel-gate hook and configuration |
 | /etc/sysctl.d/90-generic-tuning.conf | Swappiness → NMI watchdog → Kernel pointer restriction |
 | /etc/sysctl.d/95-titan-tuning.conf | Dirty writeback thresholds |
+| /etc/sysctl.d/96-titan-inotify.conf | inotify watch limit |
 | /etc/systemd/coredump.conf.d/50-titan.conf | Core dump storage |
 | /etc/systemd/system/audio-latency.service | CPU frequency governor → Transparent hugepages |
 | /etc/systemd/system/gpu-fan-curve.service | GPU fan curve service |
@@ -44,9 +45,14 @@ validate kernel, boot, device or other classes.
 | /etc/udev/rules.d/90-audio-usb-nosuspend.rules | USB audio autosuspend (PreSonus 194f:0109) |
 | /usr/local/bin/gpu-fan-curve | GPU fan curve service |
 | /usr/local/bin/kernel-gate | kernel-gate hook and configuration |
+| ~/.config/hostkit/governor.toml | Job governor and agent CPU ceilings |
+| ~/.config/systemd/user/agents.slice | Job governor and agent CPU ceilings |
 | ~/.config/systemd/user/atoms-recertify.service | atoms-recertify timer |
 | ~/.config/systemd/user/atoms-recertify.timer | atoms-recertify timer |
 | ~/.config/systemd/user/dropbox.service.d/override.conf | Dropbox user service environment |
+| ~/.config/systemd/user/default.target.wants/host-governor.service | Job governor and agent CPU ceilings |
+| ~/.config/systemd/user/host-governor.service | Job governor and agent CPU ceilings |
+| ~/.config/systemd/user/jobs.slice | Job governor and agent CPU ceilings |
 | ~/.config/systemd/user/niri.service.d/stop-timeout.conf | niri stop timeout |
 | ~/.config/systemd/user/timers.target.wants/atoms-recertify.timer | atoms-recertify timer |
 | ~/.local/bin/atoms-recertify | atoms-recertify timer |
@@ -221,21 +227,21 @@ validate kernel, boot, device or other classes.
 ### Kernel command line additions
 
 - **Scope:** boot
-- **Observed:** 2026-09-12
+- **Observed:** 2026-12-28 (first traced 2026-09-12)
 - **Installed path:** `/etc/default/grub`, `GRUB_CMDLINE_LINUX_DEFAULT`
-- **Effective value:** `/proc/cmdline` carries `ipv6.disable=1 btusb.enable_autosuspend=0 pcie_aspm=off nvme_core.default_ps_max_latency_us=0` after `quiet`; runtime readbacks: `/sys/module/nvme_core/parameters/default_ps_max_latency_us` = `0`, `/sys/module/btusb/parameters/enable_autosuspend` = `N`, `/proc/sys/net/ipv6` absent (IPv6 never initialised)
-- **Inspect:** `cat /proc/cmdline`; `cat /sys/module/nvme_core/parameters/default_ps_max_latency_us /sys/module/btusb/parameters/enable_autosuspend`; `ls /proc/sys/net/ipv6`
+- **Effective value:** `/proc/cmdline` carries `btusb.enable_autosuspend=0 pcie_aspm=off nvme_core.default_ps_max_latency_us=0` after `quiet`; runtime readbacks: `/sys/module/nvme_core/parameters/default_ps_max_latency_us` = `0`, `/sys/module/btusb/parameters/enable_autosuspend` = `N`
+- **Inspect:** `cat /proc/cmdline`; `cat /sys/module/nvme_core/parameters/default_ps_max_latency_us /sys/module/btusb/parameters/enable_autosuspend`
 - **Mechanism:** boot-generated — `grub-mkconfig -o /boot/grub/grub.cfg` reads `/etc/default/grub` into the menu entries; GRUB 2.14 is the boot loader in use (`bootctl status`: no systemd-boot, no loader entries, EFI variable `GRUB-NEW` first in boot order)
 - **Winning source:** `/etc/default/grub` line 6; `GRUB_CMDLINE_LINUX` is empty and `/etc/grub.d/40_custom` adds only a Windows chainload entry
-- **Purpose:** the standalone README's "already configured correctly" list: `pcie_aspm=off` and `btusb.enable_autosuspend=0` as audio-dropout fixes, `nvme_core.default_ps_max_latency_us=0` to keep the DRAM-less NVMe out of deep power states, `ipv6.disable=1` undocumented there
-- **Confidence:** partial — three of the four parameters have a runtime readback that confirms them; `pcie_aspm=off` has none reachable unprivileged (`/sys/module/pcie_aspm/parameters/policy` still reads `[default]` when ASPM is globally off, and `lspci -vv`'s `LnkCtl: ASPM Disabled` lines need root); the purpose of `ipv6.disable=1` is unrecorded
-- **Package owner:** `grub 2:2.14-1` (reported `[modified]`)
+- **Purpose:** the standalone README's "already configured correctly" list: `pcie_aspm=off` and `btusb.enable_autosuspend=0` as audio-dropout fixes, `nvme_core.default_ps_max_latency_us=0` to keep the DRAM-less NVMe out of deep power states
+- **Confidence:** partial — two of the three parameters have a runtime readback that confirms them; `pcie_aspm=off` has none reachable unprivileged (`/sys/module/pcie_aspm/parameters/policy` still reads `[default]` when ASPM is globally off, and `lspci -vv`'s `LnkCtl: ASPM Disabled` lines need root)
+- **Package owner:** `grub 2:2.16-1` (reported `[modified]`); the boot loader installed on the EFI partition still reports 2.14
 - **Tracked source:** none — the boot file is not adopted; this entry records the delta
 - **Installed matches source:** n/a
 - **Persistence:** boot-generated — changes to `/etc/default/grub` take effect only after regeneration and a reboot; the running command line is fixed for the boot
-- **Previous value:** `GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"` — the edited file keeps that line commented out directly beneath the live one, which is how the Arch package ships it; not a capture
-- **Vendor default:** `"loglevel=3 quiet"` — read from the commented line in the installed file; the `grub 2:2.14-1` archive is not in the package cache, so not confirmed byte-for-byte (`pacman -Sw grub` would fetch it; then `tar -xOf … etc/default/grub | diff - /etc/default/grub`)
-- **Restore:** (1) `sudoedit /etc/default/grub`, set `GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"`; (2) `sudo grub-mkconfig -o /boot/grub/grub.cfg` (the host's own generator; `grep -c 'ipv6.disable' /boot/grub/grub.cfg` → `0` confirms the file); (3) reboot, explicitly arranged; (4) readback `cat /proc/cmdline` without the four parameters, `ls /proc/sys/net/ipv6` present. Per parameter: any one can be removed alone in step 1
+- **Previous value:** the line also carried `ipv6.disable=1`, since at least 2026-03-08 and with no recorded purpose. The user removed it on 2026-10-02, and `/proc/sys/net/ipv6` has existed since a later boot (first checked 2026-11-21); putting the word back in step 1 of Restore turns IPv6 off again. Before the first local edit, `GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"` — the edited file keeps that line commented out directly beneath the live one, which is how the Arch package ships it; not a capture
+- **Vendor default:** `"loglevel=3 quiet"` — read from the commented line in the installed file; the `grub 2:2.16-1` archive is not in the package cache, so not confirmed byte-for-byte (`pacman -Sw grub` would fetch it; then `tar -xOf … etc/default/grub | diff - /etc/default/grub`)
+- **Restore:** (1) `sudoedit /etc/default/grub`, set `GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"`; (2) `sudo grub-mkconfig -o /boot/grub/grub.cfg` (the host's own generator; `sudo grep -c 'pcie_aspm=off' /boot/grub/grub.cfg` → `0` confirms the file); (3) reboot, explicitly arranged; (4) readback `cat /proc/cmdline` without the three parameters. Per parameter: any one can be removed alone in step 1
 - **Validation:** not validated — procedure written, not run
 
 ### Initramfs modules and hooks
@@ -261,21 +267,21 @@ validate kernel, boot, device or other classes.
 ### Mount options
 
 - **Scope:** system
-- **Observed:** 2026-09-12
+- **Observed:** 2026-12-28 (first traced 2026-09-12)
 - **Installed path:** `/etc/fstab`
-- **Effective value:** `/` `rw,noatime`; `/mnt/ssd`, `/mnt/ssd2`, `/mnt/ssd3`, `/data`, `/mnt/hmcl`, `/mnt/backup`, `/mnt/storage` all `rw,noatime,data=ordered` with `nofail,x-systemd.device-timeout=5s` in the file; `/mnt/arch-old` `rw,relatime,nofail,x-systemd.device-timeout=5s` with `pass=0` (dead drive, deliberate per the file's comment); `/boot/efi` stock vfat options
+- **Effective value:** `/` `rw,noatime`; `/mnt/ssd`, `/mnt/ssd2`, `/mnt/ssd3`, `/data`, `/mnt/hmcl`, `/mnt/backup`, `/mnt/storage` all `rw,noatime,data=ordered` with `nofail,x-systemd.device-timeout=5s` in the file; `/mnt/arch-old` `rw,relatime,nofail,x-systemd.device-timeout=5s` with `pass=0` (dead drive, deliberate per the file's comment); `/boot/efi` stock vfat options; seven bind mounts put the core dump directory, obs state and the agent session stores on `/mnt/ssd2`, each `bind,nofail` and tied to that mount with `x-systemd.requires-mounts-for=/mnt/ssd2`
 - **Inspect:** `findmnt -rn -o OPTIONS TARGET` per mount; `grep -v '^#' /etc/fstab | grep .`
 - **Mechanism:** boot-generated — `systemd-fstab-generator` turns each line into a `.mount` unit at boot and on `daemon-reload`
 - **Winning source:** `/etc/fstab`; no `.mount` units exist under `/etc/systemd/system`
-- **Purpose:** `noatime` to avoid access-time writes (standalone README's storage notes); `data=ordered` is ext4's default written out explicitly; `nofail` with a 5 s device timeout so a missing data drive does not block boot
+- **Purpose:** `noatime` to avoid access-time writes (standalone README's storage notes); `data=ordered` is ext4's default written out explicitly; `nofail` with a 5 s device timeout so a missing data drive does not block boot; the binds keep growing stores off the root disk
 - **Confidence:** traced
 - **Package owner:** `filesystem 2025.10.12-1` (reported `[modified]`; the package ships an empty template)
 - **Tracked source:** none — not adopted; the file names partitions by UUID, which the publication boundary keeps out of this repository
 - **Installed matches source:** n/a
 - **Persistence:** boot-generated — the units regenerate at boot and on `systemctl daemon-reload`; a live remount is separate
-- **Previous value:** unknown — the file has been hand-maintained since installation (three dated `.bak` copies exist beside it, from 2026-08-06, and are backups of earlier hand edits, not an original)
+- **Previous value:** unknown — the file has been hand-maintained since installation (the two `fstab.bak-coredump-*` copies beside it, from December, hold earlier hand-edited versions, not an original)
 - **Vendor default:** an empty options column means `defaults` = `rw,suid,dev,exec,auto,nouser,async,relatime` (`mount(8)`); the `filesystem` package ships `/etc/fstab` with no entries
-- **Restore:** per mount: (1) `sudoedit /etc/fstab`, replace `noatime` with `relatime` (or drop the option); (2) `sudo systemctl daemon-reload`; (3) `sudo mount -o remount TARGET` — `noatime`/`relatime` accept remount, `data=` does not (needs an unmount or reboot); (4) readback `findmnt -rn -o OPTIONS TARGET`. `nofail` and `x-systemd.device-timeout` only matter at the next boot
+- **Restore:** per mount: (1) `sudoedit /etc/fstab`, replace `noatime` with `relatime` (or drop the option); (2) `sudo systemctl daemon-reload`; (3) `sudo mount -o remount TARGET` — `noatime`/`relatime` accept remount, `data=` does not (needs an unmount or reboot); (4) readback `findmnt -rn -o OPTIONS TARGET`. `nofail` and `x-systemd.device-timeout` only matter at the next boot. Per bind mount: (1) stop whatever writes to the target; (2) `sudo umount TARGET`, which uncovers the directory beneath it on the root disk; (3) `sudo rsync -a SOURCE/ TARGET/`, after checking that the root disk has room; (4) `sudoedit /etc/fstab`, delete the line, then `sudo systemctl daemon-reload`; (5) readback `findmnt TARGET` prints nothing. The core dump bind has its own entry
 - **Validation:** not validated — procedure written, not run
 
 ### Core dump storage
@@ -578,37 +584,42 @@ validate kernel, boot, device or other classes.
 - **Restore:** none required — no local input
 - **Validation:** not validated — no restoration exists to validate
 
-## inotify watch capacity
+### inotify watch limit
 
-Dropbox held 523,850 watches against `fs.inotify.max_user_watches = 524288`
-on 2026-09-14 and remained in Starting with a monitor-hierarchy error. During
-ops-d6ff04 the user installed an initial increase to `1048576` in
-`95-titan-tuning.conf`. A concurrent session (dots-8257db) installed
-`96-titan-inotify.conf` with `2097152` through the untracked
-`system-tuning/apply-titan.sh`.
+- **Scope:** system
+- **Observed:** 2026-12-28
+- **Installed path:** `/etc/sysctl.d/96-titan-inotify.conf`
+- **Effective value:** `fs.inotify.max_user_watches = 2097152`
+- **Inspect:** `sysctl -n fs.inotify.max_user_watches`
+- **Mechanism:** `systemd-sysctl.service` applies `/etc/sysctl.d/*.conf` at boot
+- **Winning source:** `/etc/sysctl.d/96-titan-inotify.conf`, over `fs.inotify.max_user_watches = 524288` in `/usr/lib/sysctl.d/10-arch.conf`
+- **Purpose:** Dropbox holds one watch per directory in its tree, ignored ones included. At the packaged limit it held 523,850 watches on 2026-09-14, stayed in Starting, and the user's systemd manager was refused watches of its own. The user chose 2097152 that day, and Dropbox then reached Up to date
+- **Confidence:** traced
+- **Package owner:** none
+- **Tracked source:** `hosts/titan/etc/sysctl.d/96-titan-inotify.conf`
+- **Installed matches source:** yes — `just drift` 2026-12-28
+- **Persistence:** service-managed — re-applied at every boot; a runtime `sysctl -w` lasts until the next boot only
+- **Previous value:** `1048576` for part of 2026-09-14, set in `95-titan-tuning.conf`; `524288` before that
+- **Vendor default:** `524288` — `/usr/lib/sysctl.d/10-arch.conf`
+- **Restore:** (1) `sudo rm /etc/sysctl.d/96-titan-inotify.conf`; (2) `sudo sysctl -w fs.inotify.max_user_watches=524288`; (3) readback via Inspect; no reboot needed. Dropbox stops syncing properly once its tree needs more watches than the limit
+- **Validation:** not validated — procedure written, not run
 
-The user selected **2097152** on September 14. Ops now owns that value in the
-adopted `96-titan-inotify.conf`; the installed file matches byte-for-byte and is
-root-owned, mode 644. The tracked `95-titan-tuning.conf` removes its earlier
-watch-limit duplicate and retains dirty-writeback tuning. Installation is verified
-on September 14: all five entries pass `just drift`, including the cleaned `95` file.
-The standalone script is provenance, not the source of truth.
+### Job governor and agent CPU ceilings
 
-`systemd-sysctl --cat-config` confirms `96` follows `95`, so the persistent limit
-is `2097152`; the running limit now also reads back `2097152` (September 14).
-Install the cleaned `95` file using the README procedure, then apply `96` using
-`sudo sysctl -p /etc/sysctl.d/96-titan-inotify.conf`. Verify
-`sysctl fs.inotify.max_user_watches` returns `2097152` and `just drift` passes.
-`systemd-sysctl.service` reapplies the installed inputs at boot. No additional
-host writes were made during adoption.
-
-Sync recovery is verified on September 14: `dropbox-cli status` reports Up to date
-and `dropbox-cli filestatus ~/d/proto` reports up to date.
-The original `95` file, before either increase, is preserved under
-`~/.local/share/ops/project-move/proto-science-retirement/95-titan-tuning.conf.before`.
-
-To restore the pre-incident limit, first follow the README state-comparison protocol.
-Remove the watch-limit setting in `96` and any remaining duplicate in the installed
-`95`; preserve the dirty-writeback settings. Then run
-`sudo sysctl -w fs.inotify.max_user_watches=524288` and verify the effective value
-and persistent inputs. Restoration has not been exercised.
+- **Scope:** user
+- **Observed:** 2026-12-28
+- **Installed path:** `~/.config/systemd/user/agents.slice`, `~/.config/systemd/user/jobs.slice`, `~/.config/systemd/user/host-governor.service` (enabled for `default.target`), and the policy `~/.config/hostkit/governor.toml`
+- **Effective value:** the service is `enabled` and `active`; it moves the slices' `CPUQuota=` as jobs come and go, reading 2400% for `agents.slice` and 800% for `jobs.slice` when observed. Both slices have `CPUWeight=30`
+- **Inspect:** `systemctl --user is-active host-governor.service; systemctl --user show agents.slice jobs.slice -p Id -p CPUQuotaPerSecUSec -p CPUWeight; host-budget check`
+- **Mechanism:** `host-governor`, a user daemon from hostkit, sets the quotas at run time from the policy; the unit files' own quotas (1600% and 800%) hold after it exits and cleans up
+- **Winning source:** the running daemon, from `~/.config/hostkit/governor.toml`; without it, the slice unit files
+- **Purpose:** keep agent sessions and long jobs from taking the whole CPU, and hold back eight CPUs while Bitwig, Reaper or Ardour runs ([host CPU budget](../../docs/host-budget.md))
+- **Confidence:** traced
+- **Package owner:** none
+- **Tracked source:** `hosts/titan/systemd/user/agents.slice`, `hosts/titan/systemd/user/jobs.slice`, `hosts/titan/systemd/user/host-governor.service` and `hosts/titan/governor.toml`
+- **Installed matches source:** yes — `just drift` 2026-12-28, all four
+- **Persistence:** service-managed — started at login. The policy is a link into the dotfiles checkout, and the daemon reloads it whenever the file changes, so saving or merging an edit changes the ceilings of running sessions at once
+- **Previous value:** no governor before 2026-12-15; `agents.slice` had a fixed quota of 2400% and `jobs.slice` did not exist
+- **Vendor default:** no such units; a user slice has no CPU ceiling
+- **Restore:** (1) `systemctl --user disable --now host-governor.service`, which also returns both slices to their unit files; (2) `systemctl --user show agents.slice jobs.slice -p CPUQuotaPerSecUSec` reads `16s` and `8s`; (3) only when agent sessions should have no ceiling at all, and with those sessions closed: in `~/.shell/local/titan.env.zsh` set `HOSTKIT_AGENT_SESSIONS=0` and open a new shell, because the agent launchers refuse to start when it is `1` and the slices have no quota (deleting the line is not enough: the login session passes the old `1` on to new shells); then remove the three unit files and run `systemctl --user daemon-reload`. `host-budget run` stops working once the slices are gone
+- **Validation:** not validated — procedure written, not run
