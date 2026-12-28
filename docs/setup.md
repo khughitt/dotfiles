@@ -219,8 +219,10 @@ file on the host, which its own guide describes.
 
 The same file links `tool-cache-clean.timer`, also enabled by hand. Every Sunday it
 ages Python bytecode and Go build output under `/mnt/ssd2/cache` after ten days and
-runs the npm, yay and uv cache cleaners. The uv step waits up to an hour for running
-uv processes to finish, then fails the unit.
+runs the npm, yay and uv cache cleaners. The uv step comes last and waits up to an
+hour for running uv processes to finish. A step that fails stops the run: the later
+ones are skipped until the next Sunday, so after a failure notice read
+`journalctl --user -u tool-cache-clean` and start the service again.
 
 The task-records publish, backup and pack timers are linked the same way and are
 enabled by hand on the host their units name. On that host, health fails when

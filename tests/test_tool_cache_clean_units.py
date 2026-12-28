@@ -51,26 +51,41 @@ def test_job_is_skipped_while_the_cache_disk_is_absent():
 
 
 def test_only_the_regenerable_trees_are_aged():
-    assert {rule[1] for rule in rules()} == CACHES
-    assert {(rule[0], rule[-1]) for rule in rules()} == {("e", "10d")}
+    aged = [rule for rule in rules() if rule[0] != "x"]
+    assert {rule[1] for rule in aged} == CACHES
+    assert {(rule[0], rule[-1]) for rule in aged} == {("e", "10d")}
 
 
-def test_ageing_empties_old_entries_keeps_new_ones_and_creates_nothing(tmp_path):
-    """Change times cannot be set back, so the rule runs here with a two second age."""
-    old, new = tmp_path / "pycache/old/a.pyc", tmp_path / "pycache/new/b.pyc"
-    old.parent.mkdir(parents=True)
-    old.write_text("old")
+def clean_after(tmp_path, old, new):
+    """Change times cannot be set back, so the rules run here with a two second age."""
+    for path in old:
+        path.parent.mkdir(parents=True)
+        path.write_text("old")
     time.sleep(3)
-    new.parent.mkdir()
-    new.write_text("new")
+    for path in new:
+        path.parent.mkdir(parents=True)
+        path.write_text("new")
     conf = tmp_path / "rule.conf"
     conf.write_text(source("tmpfiles.conf").read_text().replace("/mnt/ssd2/cache", str(tmp_path)).replace("10d", "2s"))
     command = shlex.split(unit("service")["ExecStart"][2])
     assert command[-1] == "%E/systemd/user/tool-cache-clean.tmpfiles.conf"
     subprocess.run([*command[:-1], str(conf)], env={"PATH": "/usr/bin", "HOME": str(tmp_path)}, check=True)
+
+
+def test_ageing_empties_old_entries_keeps_new_ones_and_creates_nothing(tmp_path):
+    old, new = tmp_path / "pycache/old/a.pyc", tmp_path / "pycache/new/b.pyc"
+    clean_after(tmp_path, [old], [new])
     assert not old.exists()
     assert new.read_text() == "new"
     assert not (tmp_path / "go-build").exists()
+
+
+def test_ageing_keeps_inputs_found_by_go_fuzzing(tmp_path):
+    """Go never rebuilds these; its own cache trimming leaves them alone too."""
+    build, found = tmp_path / "go-build/00/a-d", tmp_path / "go-build/fuzz/pkg/FuzzX/seed"
+    clean_after(tmp_path, [build, found], [])
+    assert not build.exists()
+    assert found.read_text() == "old"
 
 
 def test_uv_goes_last_and_its_wait_for_the_cache_lock_fits_the_time_limit():
