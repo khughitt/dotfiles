@@ -517,6 +517,16 @@ def test_the_command_saves_alerts_and_reports(dropbox) -> None:
     assert run(dropbox, "--report").stdout.startswith("No stall on record")
 
 
+def test_the_report_says_when_the_last_check_was_incomplete(dropbox) -> None:
+    dropbox.check()
+    assert "incomplete" not in watch.report(dropbox.state)
+    dropbox.answer = lambda name: "ok\nstatus\tunsyncable\n"
+    dropbox.check()
+    line = watch.report(dropbox.state)
+    assert line.startswith("No stall on record (last check ")
+    assert "was incomplete, see journalctl --user -u dropbox-stall-watch" in line
+
+
 def test_a_folder_name_that_is_not_utf8_is_escaped_in_the_alert(dropbox) -> None:
     dropbox.wait_for(os.fsdecode(b"caf\xe9/one"))
     run(dropbox)

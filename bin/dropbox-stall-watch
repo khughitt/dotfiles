@@ -340,7 +340,8 @@ def report(state: State) -> str:
         return "No check has run yet."
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(state.checked_at))
     if not state.stall:
-        return f"No stall on record (last check {when}, {len(state.items)} items syncing)."
+        how = "" if state.complete else " was incomplete, see journalctl --user -u dropbox-stall-watch"
+        return f"No stall on record (last check {when}{how}; {len(state.items)} items syncing)."
     stuck = state.stuck()
     if not stuck:
         return f"A stall is on record (last check {when}, incomplete), but no item is known to be stuck now."
