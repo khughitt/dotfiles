@@ -281,8 +281,14 @@ import pathlib
 import sys
 import tomllib
 
-if sys.argv[1:] == ["projects", "--paths", "--json"]:
+resolving = len(sys.argv) == 4 and sys.argv[1] == "resolve" and sys.argv[3] == "--json"
+if resolving or sys.argv[1:] == ["projects", "--paths", "--json"]:
     mode = os.environ.get("TASKS_STUB_MODE", "")
+    if resolving and mode == "resolve_nonzero":
+        sys.stderr.write("tasks: simulated resolve error\n")
+        sys.exit(1)
+    if resolving and mode == "resolve_notice":
+        sys.stderr.write("tasks: simulated notice\n")
     if mode == "nonzero":
         sys.stderr.write("tasks: simulated registry error\n")
         sys.exit(1)
@@ -306,6 +312,13 @@ if sys.argv[1:] == ["projects", "--paths", "--json"]:
                     root = entry.get("root") or entry.get("path")
                     if isinstance(root, str) and root:
                         projects.append({"prefix": prefix, "root": root})
+    if resolving:
+        found = [p for p in projects if p["prefix"] == sys.argv[2]]
+        row = {"prefix": sys.argv[2], "status": "resolved" if found else "unregistered"}
+        if found:
+            row["root"] = found[0]["root"]
+        print(json.dumps({"results": [row], "warnings": []}))
+        sys.exit(0)
     print(json.dumps({"projects": projects, "warnings": []}))
     sys.exit(0)
 sys.exit(0)
@@ -327,6 +340,7 @@ child_env() {
     WORKTREE_SCAN_ROOT="${WORKTREE_SCAN_ROOT:-${tmp}/home/d}"
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1
     REPO_HOSTKIT_BUDGET="${real_hostkit_src}/bin/host-budget"
+    KERNEL_GATE_CONF="${tmp}/kernel-gate.conf" KERNEL_GATE_HELPER="${tmp}/kernel-gate"
   )
   for name in SYSTEMCTL_LOG NOCTALIA_ENABLE_STATUS NOCTALIA_LOG \
       NOCTALIA_PLUGIN_LIST NOCTALIA_PLUGIN_LIST_STATUS NOCTALIA_TEST_LOG \
@@ -3190,6 +3204,61 @@ test_setup_links_the_upkeep_report_on_titan_without_enabling_it() {
   done
 }
 
+# Run health and require one line about the kernel-gate config; the exit status must
+# agree with whether that line is a failure.
+expect_kernel_gate_line() {
+  local tmp="$1" expected="$2" output exit_status=0
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || exit_status=$?
+  [[ "$output" == *"$expected"* ]] || fail "health did not report '${expected}': ${output}"
+  if [[ "$expected" == "[FAIL]"* ]]; then
+    (( exit_status != 0 )) || fail "health passed despite '${expected}'"
+  else
+    (( exit_status == 0 )) || fail "health failed beside '${expected}': ${output}"
+  fi
+}
+
+test_health_compares_kernel_gate_config_without_atoms() {
+  local tmp conf
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  conf="${tmp}/kernel-gate.conf"
+
+  expect_kernel_gate_line "$tmp" "[OK] kernel-gate is not installed on this host"
+  touch "${tmp}/kernel-gate"
+  expect_kernel_gate_line "$tmp" "[FAIL] kernel-gate config is missing or unreadable: ${conf}"
+  cp "${repo_root}/pacman/kernel-gate.conf" "$conf"
+  expect_kernel_gate_line "$tmp" "[OK] kernel-gate config matches its source: ${conf}"
+  # Text only: the installed file is never sourced.
+  print -r -- "touch ${tmp}/sourced" >> "$conf"
+  expect_kernel_gate_line "$tmp" "[FAIL] kernel-gate config differs from its source outside ATOMS_REPO"
+  [[ ! -e "${tmp}/sourced" ]] || fail "health sourced the installed kernel-gate config"
+}
+
+test_health_compares_kernel_gate_config_with_atoms() {
+  local tmp conf atoms
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  conf="${tmp}/kernel-gate.conf"
+  atoms="${tmp}/home/d/atoms"
+  print -r -- "atoms = \"${atoms}\"" >> "${tmp}/config/tasks/projects.toml"
+
+  cp "${repo_root}/pacman/kernel-gate.conf" "$conf"
+  expect_kernel_gate_line "$tmp" "[FAIL] kernel-gate config could not be rendered: "
+  mkdir -p "$atoms"
+  expect_kernel_gate_line "$tmp" \
+    "[FAIL] kernel-gate config differs from its source: ${conf} has 'ATOMS_REPO=', expected 'ATOMS_REPO=${atoms}'"
+  sed -i "s|^ATOMS_REPO=.*|ATOMS_REPO=${atoms}|" "$conf"
+  expect_kernel_gate_line "$tmp" "[OK] kernel-gate config matches its source: ${conf}"
+  TASKS_STUB_MODE=resolve_notice expect_kernel_gate_line "$tmp" \
+    "[OK] kernel-gate config matches its source: ${conf}"
+  TASKS_STUB_MODE=resolve_nonzero expect_kernel_gate_line "$tmp" \
+    "[FAIL] kernel-gate config could not be rendered: "
+}
+
 test_health_checks_titans_own_manifest() {
   local tmp output exit_status
   tmp=$(make_tmpdir)
@@ -3674,6 +3743,9 @@ test_setup_and_launchers_resolve_registered_checkouts_outside_home_d() {
 
   mkdir -p "${tmp}/home/.dropbox" "${tmp}/data" "${tmp}/bin"
   install_test_stubs "$tmp"
+  # The graphical phase needs a host with a niri config; the same one on every machine.
+  printf '#!/bin/sh\necho titan\n' > "${tmp}/bin/hostname"
+  chmod +x "${tmp}/bin/hostname"
 
   # Seed relocated checkouts outside $HOME/d (in $relocated_tmp) and tasks registry in $ext_xdg
   mkdir -p "${relocated_tmp}/prism/bin" "${relocated_tmp}/prism/integrations/noctalia-plugin" \
@@ -3731,7 +3803,8 @@ EOF
   # Copy the hostkit and ops launchers, then leave ~/d empty for git-packing-policy.
   seed_external_checkouts "$tmp"
   cp -a "${tmp}/home/d/hostkit/." "${relocated_tmp}/hostkit/"
-  cp -a "${tmp}/home/d/ops/bin" "${relocated_tmp}/ops/"
+  cp -a "${tmp}/home/d/ops/." "${relocated_tmp}/ops/"
+  cp -a "${tmp}/home/d/band" "${relocated_tmp}/band"
   rm -rf "${tmp}/home/d" "${tmp}/config"
   mkdir -p "${tmp}/home/d"
 
@@ -3745,6 +3818,7 @@ fam = "${relocated_tmp}/familiar"
 ohai = "${relocated_tmp}/ohai"
 ops = "${relocated_tmp}/ops"
 look = "${relocated_tmp}/lookout"
+band = "${relocated_tmp}/band"
 EOF
 
   # 1. Verify bin/prism and bin/walictl honor external XDG_CONFIG_HOME outside $HOME
@@ -3853,6 +3927,7 @@ PYTHON
     XDG_CONFIG_HOME="$ext_xdg" XDG_CACHE_HOME="${tmp}/cache" \
     XDG_DATA_HOME="${tmp}/data" XDG_STATE_HOME="${tmp}/home/.local/state" \
     GIT_CONFIG_GLOBAL="${tmp}/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1 \
+    KERNEL_GATE_CONF="${tmp}/kernel-gate.conf" KERNEL_GATE_HELPER="${tmp}/kernel-gate" \
     PATH="${tmp}/bin:${tmp}/home/bin:${tmp}/home/.local/bin:/usr/bin:/bin" \
     "$fixture/bin/dotfiles-health" --skip-systemd --skip-noctalia-ipc 2>&1) || \
     fail "dotfiles-health failed with relocated checkouts: ${output}"

@@ -197,6 +197,51 @@ check_records_pack() {
     fi
 }
 
+# /etc/kernel-gate.conf is a root-owned copy, so nothing updates it when the Atoms
+# checkout moves. Compared as text and never sourced; the two paths are overridable
+# for the tests.
+check_kernel_gate_config() {
+    local conf="${KERNEL_GATE_CONF:-/etc/kernel-gate.conf}"
+    local helper="${KERNEL_GATE_HELPER:-/usr/local/bin/kernel-gate}"
+    local expected status=unregistered want have
+
+    if [[ ! -e "$helper" && ! -e "$conf" && ! -L "$conf" ]]; then
+        pass "kernel-gate is not installed on this host"
+        return
+    fi
+    if [[ ! -f "$conf" || ! -r "$conf" ]]; then
+        fail "kernel-gate config is missing or unreadable: ${conf}; see docs/fresh-install-hardening.md"
+        return
+    fi
+
+    # A records client's tasks refuses to run inside a project checkout, so ask from /.
+    if command -v tasks >/dev/null 2>&1; then
+        if ! status="$(cd / && tasks resolve atoms --json |
+            python3 -c 'import json, sys; print(json.load(sys.stdin)["results"][0]["status"])')"; then
+            fail "kernel-gate config could not be rendered: tasks could not look up atoms"
+            return
+        fi
+    fi
+    if [[ "$status" == unregistered ]]; then
+        expected="$(<"${DOTS_HOME}/pacman/kernel-gate.conf")"
+    elif ! expected="$(cd / && bash "${DOTS_HOME}/scripts/render-kernel-gate-config")"; then
+        fail "kernel-gate config could not be rendered: scripts/render-kernel-gate-config failed"
+        return
+    fi
+
+    if printf '%s\n' "$expected" | cmp -s - "$conf"; then
+        pass "kernel-gate config matches its source: ${conf}"
+        return
+    fi
+    want="$(grep '^ATOMS_REPO=' <<<"$expected" || true)"
+    have="$(grep '^ATOMS_REPO=' "$conf" || true)"
+    if [[ "$have" == "$want" ]]; then
+        fail "kernel-gate config differs from its source outside ATOMS_REPO: ${conf}; rerender and reinstall it (docs/fresh-install-hardening.md)"
+    else
+        fail "kernel-gate config differs from its source: ${conf} has '${have}', expected '${want}'; rerender and reinstall it (docs/fresh-install-hardening.md)"
+    fi
+}
+
 check_link_target() {
     local dest="$1"
     local expected="$2"
@@ -437,6 +482,10 @@ if maintenance_status=$(python3 "${DOTS_HOME}/lib/git-packing-policy.py" stale-l
     done <<< "$maintenance_status"
 else
     warn "Git maintenance lock scan: ${maintenance_status}"
+fi
+
+if [[ "$(uname)" != "Darwin" ]]; then
+    check_kernel_gate_config
 fi
 
 opencode_local="${XDG_CONFIG_HOME}/opencode.local"

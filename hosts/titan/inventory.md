@@ -247,7 +247,7 @@ validate kernel, boot, device or other classes.
 - **Mechanism:** boot-generated — `mkinitcpio -P` (run by the `mkinitcpio` pacman hooks on every kernel or driver install) builds `/boot/initramfs-linux.img` from the file and `/etc/mkinitcpio.d/linux.preset`
 - **Winning source:** `/etc/mkinitcpio.conf`; the preset is the stock one written by the package's install script
 - **Purpose:** early KMS for the NVIDIA open driver (the four modules loaded from the initramfs before the display manager); `sd-vconsole` sets the console keymap and font under the `systemd` hook
-- **Confidence:** traced for the delta; post-reboot readback 2026-12-21 (read-only, boot of 05:05 EST after the 04:55 image rebuild): `HOOKS` and `MODULES` as above. The real-root `systemd-vconsole-setup` loaded `KEYMAP=us-tmux` with no loadkeys error. The initramfs run failed with `cannot open include file /usr/share/kbd/keymaps/i386/qwerty/us.map`, and every `mkinitcpio` build has printed the matching `ERROR: file not found` since at least 2026-12-05. That comes from the absolute include in `kbd/us-tmux.map`, not from dropping `keymap`: `sd-vconsole` copies the literal path, and the host ships `us.map.gz`. The tracked map now includes `us.map` by name; the installed copy and the built image keep the old include until the map is reinstalled and `mkinitcpio -P` is run. The user accepted the journal as the post-reboot check; the console was not exercised on a VT
+- **Confidence:** traced for the delta; post-reboot readback 2026-12-21 (read-only, boot of 05:05 EST after the 04:55 image rebuild): `HOOKS` and `MODULES` as above. The real-root `systemd-vconsole-setup` loaded `KEYMAP=us-tmux` with no loadkeys error. The initramfs run failed with `cannot open include file /usr/share/kbd/keymaps/i386/qwerty/us.map`, and every `mkinitcpio` build has printed the matching `ERROR: file not found` since at least 2026-12-05. That comes from the absolute include in `kbd/us-tmux.map`, not from dropping `keymap`: `sd-vconsole` copies the literal path, and the host ships `us.map.gz`. The tracked map now includes `us.map` by name; it was installed and the images rebuilt on 2026-12-24, and neither boot since (2026-12-25 and 2026-12-27) logs the include error or a loadkeys failure in the initramfs run. The user accepted the journal as the post-reboot check; the console was not exercised on a VT
 - **Package owner:** `mkinitcpio 42.2-1` (reported `[modified]`)
 - **Tracked source:** none — not adopted; this entry records the delta
 - **Installed matches source:** n/a
@@ -340,7 +340,7 @@ validate kernel, boot, device or other classes.
 ### kernel-gate hook and configuration
 
 - **Scope:** system
-- **Observed:** 2026-09-12
+- **Observed:** 2026-12-28 (first traced 2026-09-12)
 - **Installed path:** `/etc/pacman.d/hooks/65-kernel-headers-sync.hook`, `/etc/kernel-gate.conf`, `/usr/local/bin/kernel-gate`
 - **Effective value:** a PostTransaction hook on `linux` and `linux-headers` runs `/usr/local/bin/kernel-gate check-sync`; `/etc/kernel-gate.conf` sets `ATOMS_REPO` to the atoms checkout under the home directory
 - **Inspect:** `cat /etc/pacman.d/hooks/65-kernel-headers-sync.hook /etc/kernel-gate.conf`; `cmp /usr/local/bin/kernel-gate ~/d/dotfiles/bin/kernel-gate`
@@ -350,7 +350,7 @@ validate kernel, boot, device or other classes.
 - **Confidence:** traced
 - **Package owner:** none
 - **Tracked source:** `pacman/hooks/65-kernel-headers-sync.hook`, `pacman/kernel-gate.conf`, `bin/kernel-gate`, installed by the hardening doc's `install` lines
-- **Installed matches source:** hook yes, executable yes (`cmp` 2026-09-12); conf **no** — the installed `/etc/kernel-gate.conf` has an older comment header and a literal home path where the tracked copy has `"${HOME}/d/atoms"`; drift to resolve (dots-43c742); not listed in `adopted.toml`
+- **Installed matches source:** hook yes; conf yes, it equals what `scripts/render-kernel-gate-config` prints, and `dotfiles-health` checks that; executable **no** — the installed copy predates `70d63ed7` and lacks its three lines of advice to run the full suite before merging a recertification, with no change to what it checks (all by `cmp`, 2026-12-28); reinstall it with the hardening doc's `install` line; none is listed in `adopted.toml`
 - **Persistence:** service-managed — files persist; the hook runs per transaction
 - **Previous value:** no hook, no conf, no executable — dotfiles installs all three; evidence is the hardening doc, not a capture
 - **Vendor default:** none of the three files exist (`pacman` ships no hooks under `/etc/pacman.d/hooks`)

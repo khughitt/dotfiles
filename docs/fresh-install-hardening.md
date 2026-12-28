@@ -297,7 +297,9 @@ install the resulting file only after the renderer succeeds.
 )
 ```
 
-Rerender and reinstall the config whenever the Atoms checkout moves. To roll
+Rerender and reinstall the config whenever the Atoms checkout moves.
+`dotfiles-health` fails when the installed file is missing, unreadable or no longer
+what the renderer prints; it reads the file as text and changes nothing. To roll
 back the config, reinstall the saved copy with mode 0644.
 
 Add both packages to IgnorePkg in `/etc/pacman.conf`, preserving other entries:
@@ -315,6 +317,8 @@ pacman's effective plan with `pacman -Qu linux linux-headers`; available updates
 to both pinned packages must be marked ignored.
 
 Certification applies to the exact running kernel, including package rebuilds.
+The unattended sweep updates one allowlist entry: while Atoms lists several, it
+refuses before starting and the kernel is certified by hand.
 Titan's atoms-recertify sweep ships under `hosts/titan/` (script, user service and
 timer, installed by copy and checked by `just drift`); see
 [host configuration](host-configuration.md). Another machine can legitimately report
