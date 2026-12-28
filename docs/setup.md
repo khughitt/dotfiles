@@ -217,6 +217,11 @@ On titan, `hosts/titan/install.toml` links the units of Band's daily upkeep repo
 `band` command. Setup never enables `band-upkeep.timer`: the report also needs a permission
 file on the host, which its own guide describes.
 
+The same file links `tool-cache-clean.timer`, also enabled by hand. Every Sunday it
+ages Python bytecode and Go build output under `/mnt/ssd2/cache` after ten days and
+runs the npm, yay and uv cache cleaners. The uv step waits up to an hour for running
+uv processes to finish, then fails the unit.
+
 The task-records publish, backup and pack timers are linked the same way and are
 enabled by hand on the host their units name. On that host, health fails when
 `records-pack.timer` is not enabled and active, its last run failed, the records

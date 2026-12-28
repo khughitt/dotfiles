@@ -1,0 +1,19 @@
+[Unit]
+Description=Prune the tool caches on /mnt/ssd2
+# The mount point exists on the root filesystem, so check for the mount itself.
+ConditionPathIsMountPoint=/mnt/ssd2
+
+[Service]
+Type=oneshot
+# npm's launcher takes node from PATH; keep both to the packaged ones.
+Environment=PATH=/usr/bin
+Environment=npm_config_cache=/mnt/ssd2/cache/npm
+Environment=UV_LOCK_TIMEOUT=3600
+ExecStart=/usr/bin/npm cache verify
+# --aur keeps this from calling pacman through sudo; paccache.timer has that cache.
+ExecStart=/usr/bin/yay -Sc --aur --noconfirm
+ExecStart=/usr/bin/systemd-tmpfiles --clean %E/systemd/user/tool-cache-clean.tmpfiles.conf
+# Last: it waits until no other uv process runs, and fails after UV_LOCK_TIMEOUT.
+ExecStart=/usr/bin/uv cache prune
+Nice=10
+TimeoutStartSec=3h

@@ -7,3 +7,7 @@ project_registry = "tasks"
 "$XDG_CONFIG_HOME/systemd/user/band-upkeep.service" = "ops:systemd/user/band-upkeep.service"
 "$XDG_CONFIG_HOME/systemd/user/band-upkeep.timer" = "ops:systemd/user/band-upkeep.timer"
 "~/.local/bin/band" = "band:bin/band"
+# The weekly tool cache cleanup, also enabled by hand.
+"$XDG_CONFIG_HOME/systemd/user/tool-cache-clean.service" = "hosts/titan/systemd/user/tool-cache-clean.service"
+"$XDG_CONFIG_HOME/systemd/user/tool-cache-clean.timer" = "hosts/titan/systemd/user/tool-cache-clean.timer"
+"$XDG_CONFIG_HOME/systemd/user/tool-cache-clean.tmpfiles.conf" = "hosts/titan/systemd/user/tool-cache-clean.tmpfiles.conf"

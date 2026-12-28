@@ -1,0 +1,10 @@
+[Unit]
+Description=Prune the tool caches on /mnt/ssd2 weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 04:30:00
+Persistent=true
+Unit=tool-cache-clean.service
+
+[Install]
+WantedBy=timers.target
