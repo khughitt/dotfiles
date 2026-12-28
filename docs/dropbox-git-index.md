@@ -91,8 +91,8 @@ clients have restarted and confirmed every index is ignored. A writer during
 startup can replace the marked inode before Dropbox observes its attribute,
 leaving the previously synced index in circulation.
 
-1. Pause both Dropbox clients with `dropbox-cli stop`. Check that they stopped;
-   a disabled systemd unit says nothing about a desktop-launched client.
+1. Stop both Dropbox clients and check that they stopped, as in
+   [Launch path](#launch-path).
 2. On each host, save every existing index and `sharedindex*` beside its relative
    repository path in a dated directory outside Dropbox. Record each file's
    checksum and `git --no-optional-locks status --porcelain` per checkout. Keep
@@ -112,7 +112,7 @@ leaving the previously synced index in circulation.
    Confirm their checksums and staged status are unchanged. Never rebuild the
    index from HEAD: that would discard staged changes.
 5. Remove only archived index conflict copies. Leave each live index intact.
-6. Restart both clients through the chosen launch path. Wait for sync to settle
+6. Restart both clients through the [launch path](#launch-path). Wait for sync to settle
    and ask `dropbox-cli filestatus <index>`: it must say `ignored`. In a disposable
    checkout, stage a file, replace its staged contents, and check the status
    again. A working-file control must still sync. Recheck the real indexes and
@@ -124,18 +124,43 @@ outside-Dropbox backups until both hosts pass verification. Recovery copies
 the saved index and its split-index files back while Dropbox is stopped, then
 reapplies the attributes before restarting it.
 
-Use one launch path on both hosts: Dropbox's native desktop autostart.
-The client recreates `~/.config/autostart/dropbox.desktop` when launched, so
-`dropbox-cli autostart n` alone does not durably disable it. Disable the competing
-systemd startup and stop that instance before starting the desktop client:
+## Launch path
+
+Use one launch path on both hosts: Dropbox's native desktop autostart. At login
+systemd turns `~/.config/autostart/dropbox.desktop` into the user unit
+`app-dropbox@autostart.service`. The client recreates that file when launched, so
+`dropbox-cli autostart n` alone does not durably disable it.
+
+Two packaged units compete with it: the user unit `dropbox.service` and the system
+unit `dropbox@<user>.service`. If either is enabled, it can start the client first
+and the desktop one then exits. Disable both on each host:
 
 ```sh
 systemctl --user disable --now dropbox.service
-dropbox-cli autostart y
-dropbox-cli start
+sudo systemctl disable --now "dropbox@$USER.service"
 ```
 
-Use `dropbox-cli stop` followed by `dropbox-cli start` for manual restarts.
-`systemctl --user restart dropbox` does not control a desktop-launched instance.
+If `~/.config/autostart/dropbox.desktop` is missing, run `dropbox-cli autostart y`,
+then `systemctl --user daemon-reload`.
+
+To stop the client, stop its unit and check that nothing is left:
+
+```sh
+systemctl --user stop app-dropbox@autostart.service
+pgrep -ax dropbox
+```
+
+If `pgrep` still prints a client, it was started another way: end it with
+`pkill -TERM -x dropbox` and check again. Do not rely on `dropbox-cli stop`: it can
+return without an error while the client keeps running.
+
+To start it, and to confirm there is exactly one client:
+
+```sh
+systemctl --user start app-dropbox@autostart.service
+pgrep -ax dropbox
+dropbox-cli status
+```
+
 Keep the existing environment drop-ins untouched in case the startup policy
-changes later. Confirm there is exactly one daemon with `pgrep -ax dropbox`.
+changes later.
