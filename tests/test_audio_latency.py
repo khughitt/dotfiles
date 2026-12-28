@@ -13,6 +13,7 @@ def switch_command() -> str:
     """The shell script of the unit's last ExecStart, unescaped as systemd does it."""
     unit = (UNITS / "audio-latency.service").read_text().replace("\\\n", " ")
     line = re.findall(r"^ExecStart=/bin/sh -ec '(.*)'$", unit, re.M)[-1]
+    assert "%" not in line.replace("%%", ""), "systemd expands a single %, %H to the host name"
     return line.replace("$$", "$").replace("%%", "%")
 
 

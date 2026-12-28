@@ -22,15 +22,14 @@ class FakeNiri:
     """The parts of niri's behaviour that matter here.
 
     Every output ends in an empty unnamed workspace. An unnamed workspace that is empty and
-    unfocused disappears, and those after it are renumbered; `lingering` holds one that niri
-    still lists until its switch animation ends. An action that matches nothing succeeds.
-    The query right after an action still answers with the state before it.
+    unfocused disappears, and those after it are renumbered. An action that matches nothing
+    succeeds. As a precaution, since real niri was not seen to do it, the query right after an
+    action still answers with the state before it.
     """
 
     def __init__(self, windows, spaces):
         self.windows, self.spaces = windows, spaces
         self.next = max(w["id"] for w in spaces)
-        self.lingering = None
         self.ignores_moves = False
         self.before_move = lambda: None
         self.actions = []
@@ -54,7 +53,8 @@ class FakeNiri:
         elif action == "MoveWindowToWorkspace":
             assert args["focus"] is False
             self.before_move()
-            if target and not self.ignores_moves:
+            there = any(w["id"] == args["window_id"] for w in self.windows)
+            if target and there and not self.ignores_moves:
                 self.move(args["window_id"], target["id"])
         else:
             raise AssertionError(f"unexpected action: {message}")
@@ -74,7 +74,6 @@ class FakeNiri:
         return next(w for w in self.windows if w["id"] == window_id)
 
     def settle(self):
-        self.lingering = None
         used = {w["workspace_id"] for w in self.windows}
         settled = []
         for output in sorted({w["output"] for w in self.spaces}):
@@ -245,6 +244,13 @@ def test_a_move_niri_ignores_is_reported(desktop):
     assert "did not move" in desktop.refused("park")
     desktop.niri.ignores_moves = False
     assert "nothing" in desktop.refused("recall")
+    assert desktop.names() == set()
+
+
+def test_a_window_that_closes_while_being_parked_leaves_no_name_behind(desktop):
+    desktop.niri.before_move = lambda: desktop.close(11)
+    code, errors = desktop.run("park")
+    assert code == 1 and "did not move" in errors
     assert desktop.names() == set()
 
 
