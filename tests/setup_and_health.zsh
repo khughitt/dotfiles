@@ -782,6 +782,9 @@ link_titan_manifest() {
     ln -s "${tmp}/home/d/ops/systemd/user/${unit}" "${tmp}/config/systemd/user/${unit}"
   done
   ln -s "${tmp}/home/d/band/bin/band" "${tmp}/home/.local/bin/band"
+  for unit in tool-cache-clean.{service,timer,tmpfiles.conf}; do
+    ln -s "${repo_root}/hosts/titan/systemd/user/${unit}" "${tmp}/config/systemd/user/${unit}"
+  done
 }
 
 prepare_health_fixture() {
