@@ -342,7 +342,7 @@ validate kernel, boot, device or other classes.
 - **Scope:** system
 - **Observed:** 2026-12-28 (first traced 2026-09-12)
 - **Installed path:** `/etc/pacman.d/hooks/65-kernel-headers-sync.hook`, `/etc/kernel-gate.conf`, `/usr/local/bin/kernel-gate`
-- **Effective value:** a PostTransaction hook on `linux` and `linux-headers` runs `/usr/local/bin/kernel-gate check-sync`; `/etc/kernel-gate.conf` sets `ATOMS_REPO` to the atoms checkout under the home directory
+- **Effective value:** a PostTransaction hook on `linux` and `linux-headers` runs `/usr/local/bin/kernel-gate check-sync`; `/etc/kernel-gate.conf` sets `ATOMS_REPO` to the registered atoms checkout, the root `tasks resolve atoms` reports
 - **Inspect:** `cat /etc/pacman.d/hooks/65-kernel-headers-sync.hook /etc/kernel-gate.conf`; `cmp /usr/local/bin/kernel-gate ~/d/dotfiles/bin/kernel-gate`
 - **Mechanism:** pacman runs the hook after any transaction touching the two packages; the executable reads the conf
 - **Winning source:** the three installed files; `IgnorePkg` in `/etc/pacman.conf` holds the kernel packages (owned local configuration)
@@ -350,7 +350,7 @@ validate kernel, boot, device or other classes.
 - **Confidence:** traced
 - **Package owner:** none
 - **Tracked source:** `pacman/hooks/65-kernel-headers-sync.hook`, `pacman/kernel-gate.conf`, `bin/kernel-gate`, installed by the hardening doc's `install` lines
-- **Installed matches source:** hook yes; conf yes, it equals what `scripts/render-kernel-gate-config` prints, and `dotfiles-health` checks that; executable **no** — the installed copy predates `70d63ed7` and lacks its three lines of advice to run the full suite before merging a recertification, with no change to what it checks (all by `cmp`, 2026-12-28); reinstall it with the hardening doc's `install` line; none is listed in `adopted.toml`
+- **Installed matches source:** hook yes; conf yes, it equals what `scripts/render-kernel-gate-config` prints, and `dotfiles-health` checks that; executable **no** — the installed copy predates `70d63ed7`, so it lacks the advice to run the full suite before merging a recertification, the note that the sweep refuses while atoms lists several allowlist entries, and the race-free `IgnorePkg` read (all by `cmp`, 2026-12-28); reinstall it with the hardening doc's `install` line; none is listed in `adopted.toml`
 - **Persistence:** service-managed — files persist; the hook runs per transaction
 - **Previous value:** no hook, no conf, no executable — dotfiles installs all three; evidence is the hardening doc, not a capture
 - **Vendor default:** none of the three files exist (`pacman` ships no hooks under `/etc/pacman.d/hooks`)
