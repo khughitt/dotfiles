@@ -56,6 +56,13 @@ run reads it, and starting the service runs it now:
     sudo install -D -o root -g root -m 644 hosts/titan/etc/tmpfiles.d/ssd3-tmp.conf /etc/tmpfiles.d/ssd3-tmp.conf
     sudo systemctl start systemd-tmpfiles-clean.service
 
+To apply titan's audio settings now and at every boot, install and enable their unit;
+disabling it with `--now` restores the kernel's defaults:
+
+    sudo install -o root -g root -m 644 hosts/titan/etc/systemd/system/audio-latency.service /etc/systemd/system/audio-latency.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now audio-latency.service
+
 Reinsert a block between its markers by hand, then confirm it with `just drift`.
 
 ## Job governor units

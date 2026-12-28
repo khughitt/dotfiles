@@ -32,6 +32,7 @@ validate kernel, boot, device or other classes.
 | /etc/sysctl.d/90-generic-tuning.conf | Swappiness → NMI watchdog → Kernel pointer restriction |
 | /etc/sysctl.d/95-titan-tuning.conf | Dirty writeback thresholds |
 | /etc/systemd/coredump.conf.d/50-titan.conf | Core dump storage |
+| /etc/systemd/system/audio-latency.service | CPU frequency governor → Transparent hugepages |
 | /etc/systemd/system/gpu-fan-curve.service | GPU fan curve service |
 | /etc/systemd/system/multi-user.target.wants/docker.service | Docker data root and runtime |
 | /etc/systemd/system/multi-user.target.wants/gpu-fan-curve.service | GPU fan curve service |
@@ -480,42 +481,42 @@ validate kernel, boot, device or other classes.
 ### CPU frequency governor
 
 - **Scope:** system
-- **Observed:** 2026-09-12
-- **Installed path:** none
-- **Effective value:** `schedutil` on all 32 CPUs; driver `acpi-cpufreq`
-- **Inspect:** `cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort | uniq -c`
-- **Mechanism:** kernel default governor selected at build time
-- **Winning source:** the kernel configuration: `CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y` (`zcat /proc/config.gz`); no `cpupower` unit is installed, and no udev rule, tmpfiles entry, or local unit writes `scaling_governor` (`grep -rn governor /etc/sysctl.d /etc/tmpfiles.d /etc/systemd/system /etc/udev/rules.d` → nothing)
-- **Purpose:** not a local setting — the standalone script's `--governor` option was never applied (the README's Part A5 is advisory, and nothing persists a governor)
+- **Observed:** 2026-12-28
+- **Installed path:** `/etc/systemd/system/audio-latency.service`, enabled for `multi-user.target`
+- **Effective value:** `schedutil` on all 32 CPUs until the unit is installed, `performance` once it runs; driver `acpi-cpufreq`
+- **Inspect:** `systemctl is-active audio-latency.service; cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort | uniq -c`
+- **Mechanism:** a oneshot unit started at boot by `multi-user.target` loads `acpi-cpufreq` and writes `performance` to every policy
+- **Winning source:** `/etc/systemd/system/audio-latency.service`; it overrides the kernel's build default, and no `cpupower` unit, udev rule or tmpfiles entry writes `scaling_governor`
+- **Purpose:** realtime audio over idle power: with `schedutil`, a heavy Bitwig project was busy for a median of 14.9 ms of each 21.3 ms cycle and the interface logged about 28 errors a minute (2026-11-09), while a light project logged almost none, so the headroom goes to clock speed. The effect of the governor itself was never measured. Cost: the CPU no longer clocks down when lightly loaded, so it draws more power and runs warmer
 - **Confidence:** traced
-- **Package owner:** n/a (kernel)
-- **Tracked source:** none
-- **Installed matches source:** n/a
-- **Persistence:** runtime-only — the value is the boot default; a `sysfs` write would last until reboot
-- **Previous value:** same — no local input has ever changed it
-- **Vendor default:** `schedutil` — `CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y` in `linux 7.2.2-arch1-1`
-- **Restore:** none required — no local input; a future experiment writing `scaling_governor` restores by writing `schedutil` back to every CPU, readback via Inspect
-- **Validation:** not validated — no restoration exists to validate
+- **Package owner:** none
+- **Tracked source:** `hosts/titan/etc/systemd/system/audio-latency.service`
+- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Persistence:** service-managed — applied at every boot; a runtime write lasts until the next boot or restart of the unit
+- **Previous value:** `schedutil` (the kernel default), apart from runtime trials of `performance` from 2026-10-02 and 2026-11-21 that each ended at a reboot
+- **Vendor default:** `schedutil` — `CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y` in `linux 7.3.6-arch1-1`
+- **Restore:** (1) `sudo systemctl disable --now audio-latency.service` writes `schedutil` and the hugepage default back, as a failed start does by itself; (2) `sudo rm /etc/systemd/system/audio-latency.service`; (3) `sudo systemctl daemon-reload`; (4) readback via Inspect: 32 `schedutil`; no reboot needed. The unit also owns Transparent hugepages, so this restores both
+- **Validation:** not validated — procedure written, not run
 
 ### Transparent hugepages
 
 - **Scope:** system
-- **Observed:** 2026-09-12
-- **Installed path:** none
-- **Effective value:** `enabled` = `[always]`, `defrag` = `[madvise]`
+- **Observed:** 2026-12-28
+- **Installed path:** `/etc/systemd/system/audio-latency.service`, enabled for `multi-user.target`
+- **Effective value:** `enabled` = `[always]` until the unit is installed, `[madvise]` once it runs; `defrag` = `[madvise]`, the kernel default, in both cases
 - **Inspect:** `cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag`
-- **Mechanism:** kernel defaults selected at build time
-- **Winning source:** `CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y` for `enabled`; `defrag`'s default is `madvise` from `mm/huge_memory.c` v7.2 line 68 (`TRANSPARENT_HUGEPAGE_DEFRAG_REQ_MADV_FLAG` in the initial flags); no local writer (`grep -rn hugepage /etc/sysctl.d /etc/tmpfiles.d /etc/systemd/system` → nothing)
-- **Purpose:** not a local setting
+- **Mechanism:** the same oneshot unit writes `enabled` at boot; nothing writes `defrag`
+- **Winning source:** `/etc/systemd/system/audio-latency.service`; it overrides the kernel's build default for `enabled`, and nothing else writes either file
+- **Purpose:** keep the kernel from building hugepages inside programs that never asked for them, audio ones included. A precaution, not a measured cause of dropouts. NumPy asks for hugepages itself, so large arrays keep them; `defrag` stays at its default because changing it would slow only the programs that ask
 - **Confidence:** traced
-- **Package owner:** n/a (kernel)
-- **Tracked source:** none
-- **Installed matches source:** n/a
-- **Persistence:** runtime-only — boot defaults; a sysfs write lasts until reboot
-- **Previous value:** same — never changed locally
-- **Vendor default:** `always` / `madvise` — kernel config and `mm/huge_memory.c` v7.2 line 68
-- **Restore:** none required — no local input
-- **Validation:** not validated — no restoration exists to validate
+- **Package owner:** none
+- **Tracked source:** `hosts/titan/etc/systemd/system/audio-latency.service`
+- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Persistence:** service-managed — applied at every boot; a runtime write lasts until the next boot or restart of the unit
+- **Previous value:** `always` / `madvise` (the kernel defaults), apart from the same runtime trials as the governor, which used `madvise` / `defer`
+- **Vendor default:** `always` / `madvise` — `CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y` in `linux 7.3.6-arch1-1`, and `mm/huge_memory.c` v7.2 line 68
+- **Restore:** as for CPU frequency governor, which shares the unit; readback `[always]` and `[madvise]`; running programs keep the pages they have
+- **Validation:** not validated — procedure written, not run
 
 ### Realtime scheduling budget
 
