@@ -54,6 +54,7 @@ docs/
 !/docs/setup.md
 !/docs/development.md
 !/docs/desktop-themes.md
+!/docs/asset-manifest.md
 wsprofiles/node_modules/
 
 # noctalia colorscheme updates
