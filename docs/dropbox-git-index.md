@@ -150,9 +150,11 @@ systemctl --user stop app-dropbox@autostart.service
 pgrep -ax dropbox
 ```
 
-If `pgrep` still prints a client, it was started another way: end it with
-`pkill -TERM -x dropbox` and check again. Do not rely on `dropbox-cli stop`: it can
-return without an error while the client keeps running.
+If `pgrep` still prints a client, it was started another way. Run the disable
+commands above first, because systemd can restart a client that a packaged unit
+owns. If one remains after that, end it with `pkill -TERM -x dropbox` and check
+again. Do not rely on `dropbox-cli stop`: it can return without an error while the
+client keeps running.
 
 To start it, and to confirm there is exactly one client:
 
