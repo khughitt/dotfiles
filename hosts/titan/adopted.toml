@@ -25,6 +25,10 @@ source = "etc/systemd/system/systemd-coredump@.service.d/50-titan.conf"
 installed = "/etc/systemd/system/systemd-coredump@.service.d/50-titan.conf"
 
 [[file]]
+source = "etc/systemd/system/audio-latency.service"
+installed = "/etc/systemd/system/audio-latency.service"
+
+[[file]]
 source = "etc/docker/daemon.json"
 installed = "/etc/docker/daemon.json"
 
