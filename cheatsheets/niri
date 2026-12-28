@@ -59,6 +59,8 @@ shift+super+h        // move column left
 shift+super+l        // move column right
 shift+super+up       // move window up in column
 shift+super+down     // move window down in column
+super+b              // park window on the backburner workspace
+shift+super+b        // recall the last parked window
 super+ctrl+home      // move column to first
 super+ctrl+end       // move column to last
 

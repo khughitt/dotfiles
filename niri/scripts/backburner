@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Park the focused niri window on a "backburner" workspace, or bring the last one back.
+
+Neither direction moves the focus. The backburner is niri's trailing empty workspace,
+named at the first park and released once it is empty again: a workspace declared in the
+niri config would sit at the top of the output for good and shift every Super+number.
+"""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+BURNER = "backburner"
+# niri drops an unnamed workspace that is empty and unfocused, so a window's origin holds
+# a name while the window is away.
+ORIGIN_PREFIX = "parked-from-"
+
+
+class Refused(Exception):
+    """Nothing was moved; the message says why."""
+
+
+def query(subject):
+    return json.loads(subprocess.run(["niri", "msg", "-j", subject],
+                                     check=True, capture_output=True, text=True).stdout)
+
+
+def action(*args):
+    subprocess.run(["niri", "msg", "action", *args], check=True, capture_output=True, text=True)
+
+
+def move(window_id, workspace_name):
+    action("move-window-to-workspace", "--window-id", str(window_id), "--focus", "false", workspace_name)
+
+
+def named(workspaces, name):
+    return next((w for w in workspaces if w["name"] == name), None)
+
+
+class Memory:
+    """The parked windows, oldest first, for one compositor session.
+
+    Window ids restart with niri, so the file carries the session's socket name.
+    """
+
+    def __init__(self):
+        socket = Path(os.environ["NIRI_SOCKET"]).name
+        self.path = Path(os.environ["XDG_RUNTIME_DIR"]) / f"{BURNER}.{socket}.json"
+        self.stack = []
+        self.created = False
+        if self.path.exists():
+            saved = json.loads(self.path.read_text())
+            self.stack, self.created = saved["stack"], saved["created"]
+
+    def save(self):
+        temporary = self.path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"stack": self.stack, "created": self.created}))
+        temporary.replace(self.path)
+
+
+def park(memory):
+    workspaces, windows = query("workspaces"), query("windows")
+    window = next((w for w in windows if w["is_focused"]), None)
+    if window is None:
+        raise Refused("no focused window to park")
+    origin = next(w for w in workspaces if w["id"] == window["workspace_id"])
+    if origin["name"] == BURNER:
+        raise Refused("this window is already parked")
+
+    if named(workspaces, BURNER) is None:
+        tail = max((w for w in workspaces if w["output"] == origin["output"]), key=lambda w: w["idx"])
+        action("set-workspace-name", "--workspace", str(tail["idx"]), BURNER)
+        memory.created = True
+    if origin["name"] is None:
+        origin["name"] = f"{ORIGIN_PREFIX}{origin['id']}"
+        action("set-workspace-name", "--workspace", str(origin["idx"]), origin["name"])
+
+    # Saved before the move, so an interrupted one cannot strand the window.
+    memory.stack.append({"window": window["id"], "origin": origin["name"]})
+    memory.save()
+    move(window["id"], BURNER)
+
+
+def recall(memory):
+    workspaces, windows = query("workspaces"), query("windows")
+    burner = named(workspaces, BURNER)
+    parked = {w["id"] for w in windows if burner and w["workspace_id"] == burner["id"]}
+    memory.stack = [entry for entry in memory.stack if entry["window"] in parked]
+    if not memory.stack:
+        raise Refused("nothing is parked")
+    entry = memory.stack.pop()
+    if named(workspaces, entry["origin"]) is None:
+        raise Refused(f"the window's origin workspace is gone; it stays on {BURNER}")
+    move(entry["window"], entry["origin"])
+
+
+def release_names(memory):
+    """Give back the names this script set and no longer needs."""
+    workspaces, windows = query("workspaces"), query("windows")
+    origins = {entry["origin"] for entry in memory.stack}
+    for workspace in workspaces:
+        name = workspace["name"]
+        if name and name.startswith(ORIGIN_PREFIX) and name not in origins:
+            action("unset-workspace-name", name)
+    burner = named(workspaces, BURNER)
+    if memory.created and burner and all(w["workspace_id"] != burner["id"] for w in windows):
+        action("unset-workspace-name", BURNER)
+        memory.created = False
+
+
+def main():
+    commands = {"park": park, "recall": recall}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        print(f"usage: {Path(sys.argv[0]).name} <park|recall>", file=sys.stderr)
+        return 2
+    with (Path(os.environ["XDG_RUNTIME_DIR"]) / f"{BURNER}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        memory = Memory()
+        try:
+            commands[sys.argv[1]](memory)
+        except Refused as refused:
+            print(f"{BURNER}: {refused}", file=sys.stderr)
+            # A key binding has no terminal to print to.
+            if shutil.which("notify-send"):
+                subprocess.run(["notify-send", "--app-name", BURNER, "Backburner", str(refused)], check=False)
+            return 1
+        finally:
+            release_names(memory)
+            memory.save()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
