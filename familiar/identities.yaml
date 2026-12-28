@@ -1,0 +1,65 @@
+identities:
+  - remote: "github.com/khughitt/familiar"
+    slot: 0
+    members: { houseplants: fern }
+  - remote: "github.com/khughitt/familiar-forge"
+    slot: 0
+    members: { houseplants: fern }
+  - remote: "github.com/khughitt/ops"
+    slot: 1
+    members: { houseplants: pothos }
+  - remote: "github.com/khughitt/tasks"
+    slot: 2
+    members: { houseplants: basil }
+  - remote: "github.com/khughitt/dotfiles"
+    slot: 11
+    members: { houseplants: dieffenbachia }
+  - remote: "github.com/verifiably/science"
+    slot: 5
+    members: { houseplants: echeveria }
+  - remote: "github.com/verifiably/beliefs"
+    slot: 5
+    members: { houseplants: echeveria }
+  - remote: "github.com/verifiably/atoms"
+    slot: 6
+    members: { houseplants: hoya }
+  - remote: "github.com/khughitt/natural-systems"
+    slot: 4
+    members: { houseplants: basil }
+  - project: "multiple-myeloma"
+    slot: 10
+    members: { houseplants: pothos }
+  - project: "evolution"
+    slot: 10
+    members: { houseplants: pothos }
+  - remote: "github.com/verifiably/nodes"
+    slot: 11
+    members: { houseplants: fern }
+  - remote: "github.com/mindful-dev/mindful"
+    slot: 11
+    members: { houseplants: hoya }
+  - remote: "github.com/mindful-dev/v6"
+    slot: 11
+    members: { houseplants: hoya }
+  - remote: "github.com/khughitt/niri-material"
+    slot: 9
+    members: { houseplants: echeveria }
+  - remote: "github.com/khughitt/prism"
+    slot: 7
+    members: { houseplants: pothos }
+  - remote: "github.com/khughitt/science-pais"
+    slot: 5
+    members: { houseplants: dieffenbachia }
+  - project: "nexcode"
+    slot: 6
+    members: { houseplants: basil }
+  - project: "infra"
+    slot: 6
+    members: { houseplants: basil }
+  - project: "cainex-web"
+    slot: 6
+    members: { houseplants: basil }
+
+  - remote: "github.com/khughitt/tasks-tui"
+    slot: 6
+    members: { cats: spectral-cat }

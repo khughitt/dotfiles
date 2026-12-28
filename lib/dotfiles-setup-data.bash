@@ -82,7 +82,6 @@ DOTFILES_DROPBOX_RETIRED_RULES=(
 # once it exists. setup.sh marks them; dotfiles-health fails on one left unmarked.
 DOTFILES_DROPBOX_IGNORED=(
     "crush/.crush/"
-    "familiar/identities.yaml"
     "familiar/themes/"
 )
 

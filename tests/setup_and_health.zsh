@@ -2838,8 +2838,12 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
   mkdir -p "$fixture/lib" "$fixture/familiar" "${tmp}/home/.dropbox" "${tmp}/config"
   cp "${repo_root}/setup.sh" "$fixture/setup.sh"
   cp "${repo_root}/lib/dotfiles-setup-data.bash" "$fixture/lib/"
-  # the one declared file that exists on this machine; crush/.crush is a
-  # declared directory that does not exist yet
+  # a declared file that exists on this machine; crush/.crush is a declared
+  # directory that does not exist yet
+  printf 'DOTFILES_DROPBOX_IGNORED+=("app/state.yaml")\n' >> "$fixture/lib/dotfiles-setup-data.bash"
+  mkdir -p "$fixture/app"
+  printf 'state: []\n' > "$fixture/app/state.yaml"
+  # the identity catalog is shared by every host, so it must keep syncing
   printf 'identities: []\n' > "$fixture/familiar/identities.yaml"
 
   output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
@@ -2850,8 +2854,10 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
     fail "phase did not create the declared directory before marking it"
   [[ "$(attr -q -g com.dropbox.ignored "$fixture/crush/.crush")" == "1" ]] || \
     fail "phase did not mark the declared directory"
-  [[ "$(attr -q -g com.dropbox.ignored "$fixture/familiar/identities.yaml")" == "1" ]] || \
+  [[ "$(attr -q -g com.dropbox.ignored "$fixture/app/state.yaml")" == "1" ]] || \
     fail "phase did not mark the declared file"
+  [[ "$(attr -q -g com.dropbox.ignored "$fixture/familiar/identities.yaml" 2>/dev/null)" != "1" ]] || \
+    fail "phase marked the shared identity catalog"
   [[ ! -e "$fixture/familiar/themes/../nonexistent" ]]
   [[ -d "$fixture/familiar/themes" ]] || \
     fail "phase did not create every declared directory"
@@ -2868,13 +2874,13 @@ test_setup_dropbox_ignore_phase_marks_declared_paths() {
     fail "second run re-marked a path: ${output}"
 
   # a declared file that does not exist is left alone, not created
-  rm "$fixture/familiar/identities.yaml"
+  rm "$fixture/app/state.yaml"
   output=$(run_fixture_command "$tmp" XDG_STATE_HOME="${tmp}/state" \
     bash "$fixture/setup.sh" --headless --link-only --only dropbox-ignore 2>&1) || \
     fail "dropbox-ignore run with a missing file failed: ${output}"
-  [[ ! -e "$fixture/familiar/identities.yaml" ]] || \
+  [[ ! -e "$fixture/app/state.yaml" ]] || \
     fail "phase created a declared file"
-  [[ "$output" == *"[SKIPPING] not present yet: familiar/identities.yaml"* ]] || \
+  [[ "$output" == *"[SKIPPING] not present yet: app/state.yaml"* ]] || \
     fail "phase did not say the file is not present yet: ${output}"
 }
 
