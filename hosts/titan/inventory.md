@@ -235,12 +235,12 @@ validate kernel, boot, device or other classes.
 - **Winning source:** `/etc/default/grub` line 6; `GRUB_CMDLINE_LINUX` is empty and `/etc/grub.d/40_custom` adds only a Windows chainload entry
 - **Purpose:** the standalone README's "already configured correctly" list: `pcie_aspm=off` and `btusb.enable_autosuspend=0` as audio-dropout fixes, `nvme_core.default_ps_max_latency_us=0` to keep the DRAM-less NVMe out of deep power states
 - **Confidence:** partial — two of the three parameters have a runtime readback that confirms them; `pcie_aspm=off` has none reachable unprivileged (`/sys/module/pcie_aspm/parameters/policy` still reads `[default]` when ASPM is globally off, and `lspci -vv`'s `LnkCtl: ASPM Disabled` lines need root)
-- **Package owner:** `grub 2:2.14-1` (reported `[modified]`)
+- **Package owner:** `grub 2:2.16-1` (reported `[modified]`); the boot loader installed on the EFI partition still reports 2.14
 - **Tracked source:** none — the boot file is not adopted; this entry records the delta
 - **Installed matches source:** n/a
 - **Persistence:** boot-generated — changes to `/etc/default/grub` take effect only after regeneration and a reboot; the running command line is fixed for the boot
 - **Previous value:** the line also carried `ipv6.disable=1`, since at least 2026-03-08 and with no recorded purpose. The user removed it on 2026-10-02, and `/proc/sys/net/ipv6` has existed since a later boot (first checked 2026-11-21); putting the word back in step 1 of Restore turns IPv6 off again. Before the first local edit, `GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"` — the edited file keeps that line commented out directly beneath the live one, which is how the Arch package ships it; not a capture
-- **Vendor default:** `"loglevel=3 quiet"` — read from the commented line in the installed file; the `grub 2:2.14-1` archive is not in the package cache, so not confirmed byte-for-byte (`pacman -Sw grub` would fetch it; then `tar -xOf … etc/default/grub | diff - /etc/default/grub`)
+- **Vendor default:** `"loglevel=3 quiet"` — read from the commented line in the installed file; the `grub 2:2.16-1` archive is not in the package cache, so not confirmed byte-for-byte (`pacman -Sw grub` would fetch it; then `tar -xOf … etc/default/grub | diff - /etc/default/grub`)
 - **Restore:** (1) `sudoedit /etc/default/grub`, set `GRUB_CMDLINE_LINUX_DEFAULT="loglevel=3 quiet"`; (2) `sudo grub-mkconfig -o /boot/grub/grub.cfg` (the host's own generator; `sudo grep -c 'pcie_aspm=off' /boot/grub/grub.cfg` → `0` confirms the file); (3) reboot, explicitly arranged; (4) readback `cat /proc/cmdline` without the three parameters. Per parameter: any one can be removed alone in step 1
 - **Validation:** not validated — procedure written, not run
 
@@ -281,7 +281,7 @@ validate kernel, boot, device or other classes.
 - **Persistence:** boot-generated — the units regenerate at boot and on `systemctl daemon-reload`; a live remount is separate
 - **Previous value:** unknown — the file has been hand-maintained since installation (the two `fstab.bak-coredump-*` copies beside it, from December, hold earlier hand-edited versions, not an original)
 - **Vendor default:** an empty options column means `defaults` = `rw,suid,dev,exec,auto,nouser,async,relatime` (`mount(8)`); the `filesystem` package ships `/etc/fstab` with no entries
-- **Restore:** per mount: (1) `sudoedit /etc/fstab`, replace `noatime` with `relatime` (or drop the option); (2) `sudo systemctl daemon-reload`; (3) `sudo mount -o remount TARGET` — `noatime`/`relatime` accept remount, `data=` does not (needs an unmount or reboot); (4) readback `findmnt -rn -o OPTIONS TARGET`. `nofail` and `x-systemd.device-timeout` only matter at the next boot
+- **Restore:** per mount: (1) `sudoedit /etc/fstab`, replace `noatime` with `relatime` (or drop the option); (2) `sudo systemctl daemon-reload`; (3) `sudo mount -o remount TARGET` — `noatime`/`relatime` accept remount, `data=` does not (needs an unmount or reboot); (4) readback `findmnt -rn -o OPTIONS TARGET`. `nofail` and `x-systemd.device-timeout` only matter at the next boot. Per bind mount: (1) stop whatever writes to the target; (2) `sudo umount TARGET`, which uncovers the directory beneath it on the root disk; (3) `sudo rsync -a SOURCE/ TARGET/`, after checking that the root disk has room; (4) `sudoedit /etc/fstab`, delete the line, then `sudo systemctl daemon-reload`; (5) readback `findmnt TARGET` prints nothing. The core dump bind has its own entry
 - **Validation:** not validated — procedure written, not run
 
 ### Core dump storage
@@ -618,8 +618,8 @@ validate kernel, boot, device or other classes.
 - **Package owner:** none
 - **Tracked source:** `hosts/titan/systemd/user/agents.slice`, `hosts/titan/systemd/user/jobs.slice`, `hosts/titan/systemd/user/host-governor.service` and `hosts/titan/governor.toml`
 - **Installed matches source:** yes — `just drift` 2026-12-28, all four
-- **Persistence:** service-managed — started at login; a policy edit is read when the daemon restarts
+- **Persistence:** service-managed — started at login. The policy is a link into the dotfiles checkout, and the daemon reloads it whenever the file changes, so saving or merging an edit changes the ceilings of running sessions at once
 - **Previous value:** no governor before 2026-12-15; `agents.slice` had a fixed quota of 2400% and `jobs.slice` did not exist
 - **Vendor default:** no such units; a user slice has no CPU ceiling
-- **Restore:** (1) `systemctl --user disable --now host-governor.service`, which also returns both slices to their unit files; (2) `systemctl --user show agents.slice jobs.slice -p CPUQuotaPerSecUSec` reads `16s` and `8s`; (3) remove the three unit files and run `systemctl --user daemon-reload` only when agent sessions should have no ceiling at all, with those sessions closed first
+- **Restore:** (1) `systemctl --user disable --now host-governor.service`, which also returns both slices to their unit files; (2) `systemctl --user show agents.slice jobs.slice -p CPUQuotaPerSecUSec` reads `16s` and `8s`; (3) only when agent sessions should have no ceiling at all, and with those sessions closed: delete the `hostkit:agent-sessions` block (`HOSTKIT_AGENT_SESSIONS=1`) from `~/.shell/local/titan.env.zsh` and open a new shell, because the agent launchers refuse to start when that variable is set and the slices have no quota; then remove the three unit files and run `systemctl --user daemon-reload`
 - **Validation:** not validated — procedure written, not run
