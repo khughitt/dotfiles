@@ -1,0 +1,23 @@
+[Unit]
+Description=Verify an encrypted backup of the overlay's task records
+ConditionHost=titan
+StartLimitIntervalSec=7h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+Environment="PATH=/usr/bin:/bin:%h/.cargo/bin:%h/.local/bin:%h/bin"
+ExecStart=%h/.cargo/bin/tasks records backup --config %E/tasks/overlay-backup.toml
+# Record commits turn Git's own packing off. The command and its reasons are in
+# records-pack.service; the overlay writes too little to need an hourly timer. A run
+# that fails here has already verified its backup.
+ExecStartPost=/usr/bin/git -C /mnt/ssd/overlay repack -d -l -q --geometric=2 --write-midx
+# The retry limits are explained in records-backup.service.
+Restart=on-failure
+RestartSec=2min
+RestartSteps=1
+RestartMaxDelaySec=5min
+TimeoutStartSec=2h
+TimeoutStopSec=15s
+KillMode=control-group
+UMask=0077

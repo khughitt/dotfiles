@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish the overlay's task records every 30 minutes
+ConditionHost=titan
+
+[Timer]
+OnStartupSec=4min
+OnUnitActiveSec=30min
+Unit=overlay-publish.service
+
+[Install]
+WantedBy=timers.target
