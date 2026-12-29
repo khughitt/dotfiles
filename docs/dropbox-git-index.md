@@ -131,12 +131,24 @@ The client can stop syncing some files while it says `Up to date`, or keep a que
 moves. The other host then lacks them, which for Git objects means a broken repository there.
 
 `dropbox-stall-watch`, run every 15 minutes by its [user timer](setup.md#services-and-git-policy),
-only reports this. It follows the `syncing` status down from the Dropbox folder and
-remembers what it finds. Something counts as stuck after an hour if the client says `Up to
-date`, and after 12 hours whatever the client says. You get one critical notification per stall and
-one reminder a day, and `dotfiles-health` warns meanwhile. A client you stopped is not a stall.
+only reports this. A file the client has not noticed reads `syncing` while its folders and the client
+itself look finished, so each check looks in four places:
 
-`dropbox-stall-watch --report` prints the stuck items and what to try:
+- a small test file of its own, `.dropbox-stall-watch/<host>-<time>` in the Dropbox folder. Once it
+  has synced, a new one replaces it, which leaves an entry in Dropbox's history of deleted files;
+- each new file, once, when it is 15 minutes old;
+- whatever was still waiting at the last check;
+- the folders that read `syncing`, followed down.
+
+Something counts as stuck after an hour if the client says `Up to date`, and after 12 hours whatever
+the client says. You get one critical notification per stall and one reminder a day, and
+`dotfiles-health` warns meanwhile. A client you stopped is not a stall: a check that finds it stopped
+closes the stall but keeps what waited, and reports it again an hour after the client is back. A
+restart between two checks goes unseen, so no new alert follows. To see whether it helped, read
+`dropbox-stall-watch --report` after a check or two.
+
+`dropbox-stall-watch --report` prints the stuck items and what to try. Only the restart applies when
+the test file alone is stuck:
 
 1. Restart the client by the [launch path](#launch-path).
 2. If that does not help and the items are uploads, take the lowest folder that holds the stuck
@@ -154,9 +166,10 @@ one reminder a day, and `dotfiles-health` warns meanwhile. A client you stopped 
    If the items stay stuck, do the same with its parent. Never move the whole Dropbox folder: when
    the items share no other, do this for each item's own folder, or for the item itself.
 
-Limits: no real stall has happened since this was written, so it is not proven that folders read
-`syncing` during one. A stuck folder with thousands of entries and nothing syncing inside it is not
-counted, and with very many stuck items the count is a minimum. If the other host lacks a file and
+Limits: it does not see new contents of an existing file that alone fail to sync, since such a file
+reads `up to date`, nor files inside a folder that was moved or renamed, nor symlinks whose target is
+missing. It remembers at most 200 items, so a larger count is a minimum. No real stall has happened
+since this was written. Delays of about ten minutes are ordinary. If the other host lacks a file and
 nothing was reported, ask about that file: `dropbox-cli filestatus <file>`.
 
 ## Launch path

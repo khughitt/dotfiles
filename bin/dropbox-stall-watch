@@ -2,6 +2,10 @@
 """Report files and folders that the Dropbox client has stopped syncing.
 
 Run every 15 minutes by a user timer. With --report, print the last result instead.
+
+A file the client has not noticed reads syncing while its folders and the client itself look
+finished. So each check asks about a small test file of its own, about every new file once, and
+about whatever was still waiting last time, besides following the folders that read syncing.
 """
 
 from __future__ import annotations
@@ -13,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import socket
 import stat
@@ -29,13 +34,20 @@ MAX_ELAPSED_S = 30 * 60
 STUCK_WHEN_UP_TO_DATE_S = 60 * 60
 STUCK_ALWAYS_S = 12 * 60 * 60
 REMIND_AFTER_S = 24 * 60 * 60
+ASK_AT_AGE_S = 15 * 60  # by then an ordinary file has synced
+FIRST_LIST_S = 15 * 60
+MAX_ITEMS = 200
+TEST_FOLDER = ".dropbox-stall-watch"
+IGNORED = "user.com.dropbox.ignored"
 
-REMEDIES = """\
-What to try, in this order:
-1. Restart the client by the launch path in docs/dropbox-git-index.md:
+RESTART = """\
+Restart the client by the launch path in docs/dropbox-git-index.md:
      systemctl --user stop app-dropbox@autostart.service
      pgrep -ax dropbox        # must print nothing
-     systemctl --user start app-dropbox@autostart.service
+     systemctl --user start app-dropbox@autostart.service"""
+REMEDIES = f"""\
+What to try, in this order:
+1. {RESTART}
 2. If that does not help and the items are uploads: check with `lsof +D` that nothing uses
    the folder named above, move it to a place outside Dropbox on the same filesystem, wait
    until the deletion has synced, move it back, and confirm with `dropbox-cli filestatus`.
@@ -65,6 +77,13 @@ class Item:
 
 
 @dataclass
+class TestFile:
+    name: str
+    waited: float = 0.0
+    stuck: bool = False
+
+
+@dataclass
 class State:
     checked_at: float = 0.0
     complete: bool = True
@@ -72,6 +91,10 @@ class State:
     items: dict[str, Item] = field(default_factory=dict)
     stall: bool = False
     notified_at: float | None = None
+    test: TestFile | None = None  # this host's test file while it waits
+    test_problem: str | None = None  # why the test file shows nothing
+    failed: bool = False  # the test file could not be written or deleted
+    position: tuple[int, str] | None = None  # change time and path up to which new files were asked about
 
     def stuck(self) -> dict[str, Item]:
         return {path: item for path, item in self.items.items() if item.stuck}
@@ -137,9 +160,12 @@ class Client:
 class Walk:
     """One pass over the syncing items: the remembered ones first, then new ones."""
 
-    def __init__(self, client: Client, root: str) -> None:
+    def __init__(self, client: Client, root: str, remembered: list[str]) -> None:
         self.client = client
         self.root = root
+        self.remembered = set(remembered)
+        self.names = set(remembered)  # everything that is an item so far
+        self.full = False  # something was left out because there are too many items
         self.answers: dict[str, bool] = {}
         self.visited: set[str] = set()
         self.found: dict[str, Item] = {}  # by path relative to the root
@@ -158,7 +184,12 @@ class Walk:
             info = os.lstat(path)
         except OSError:
             return  # it vanished during the check
-        self.found[os.path.relpath(path, self.root)] = Item(info.st_size, info.st_mtime_ns)
+        name = os.path.relpath(path, self.root)
+        if name not in self.names | self.remembered and len(self.names) >= MAX_ITEMS:
+            self.full = True
+            return
+        self.names.add(name)
+        self.found[name] = Item(info.st_size, info.st_mtime_ns)
 
     def visit(self, path: str) -> None:
         """Follow a syncing path down to the items below it, or count it as one."""
@@ -169,7 +200,7 @@ class Walk:
             self.add(path)
             return
         try:
-            children = [entry.path for entry in os.scandir(path)]
+            children = [entry.path for entry in os.scandir(path) if can_wait(entry.path, self.root)]
         except FileNotFoundError:
             return
         except OSError as exc:
@@ -181,6 +212,8 @@ class Walk:
         random.shuffle(askable)
         below = False
         for child in askable:
+            if self.full:
+                return
             if self.syncing(child):
                 below = True
                 self.visit(child)  # at once, since the time may run out in this folder
@@ -195,6 +228,60 @@ def is_folder(path: str) -> bool:
         return stat.S_ISDIR(os.lstat(path).st_mode)
     except OSError:
         return False
+
+
+def can_wait(path: str, root: str) -> bool:
+    """Whether this can be an item: Dropbox never syncs sockets and pipes, which read syncing for ever."""
+    if os.path.relpath(path, root).split(os.sep)[0] == TEST_FOLDER:
+        return False
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode) or stat.S_ISLNK(mode) or stat.S_ISDIR(mode)
+
+
+def changed_at(info: os.stat_result) -> int:
+    return info.st_ctime_ns
+
+
+def is_ignored(path: str) -> bool:
+    try:
+        os.getxattr(path, IGNORED, follow_symlinks=False)
+    except OSError:
+        return False
+    return True
+
+
+def new_files(root: str, after: tuple[int, str], before: int, deadline: float) -> list[tuple[int, str]]:
+    """The files and symlinks whose inode changed in this window, oldest first, read from the disk."""
+    found = []
+    folders = [root]
+    while folders:
+        if time.monotonic() > deadline:
+            raise Busy("the time for this check ran out while listing new files")
+        folder = folders.pop()
+        try:
+            entries = list(os.scandir(folder))
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            log(f"new files not listed in {folder!r}: {exc.strerror}")
+            continue
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                if entry.path != os.path.join(root, TEST_FOLDER) and not is_ignored(entry.path):
+                    folders.append(entry.path)
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except OSError:
+                continue  # it vanished
+            place = (changed_at(info), os.path.relpath(entry.path, root))
+            wanted = stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)
+            if wanted and after < place and place[0] < before and "\n" not in place[1]:
+                found.append(place)
+    return sorted(found)
 
 
 def still_the_same(path: str, item: Item) -> bool:
@@ -212,7 +299,9 @@ def check(state: State, socket_path: Path, root: str, now: float, limit: float =
         return check_with(client, state, root, now)
     except Stopped as exc:
         log(f"the client is not running ({exc}); nothing to check")
-        return State(checked_at=now)
+        # A file is asked about only once, so what waits must outlast a restart.
+        items = {name: Item(item.size, item.mtime_ns) for name, item in state.items.items()}
+        return State(checked_at=now, items=items, position=state.position)
     finally:
         client.close()
 
@@ -220,60 +309,126 @@ def check(state: State, socket_path: Path, root: str, now: float, limit: float =
 def check_with(client: Client, state: State, root: str, now: float) -> State:
     elapsed = min(max(now - state.checked_at, 0.0), MAX_ELAPSED_S)
     remembered = sorted(state.items.items(), key=lambda entry: -entry[1].waited)
-    walk = Walk(client, root)
-    new = State(now, True, None, {}, state.stall, state.notified_at)
+    walk = Walk(client, root, [name for name, _ in remembered])
+    new = State(
+        now, True, None, {}, state.stall, state.notified_at, state.test, state.test_problem, position=state.position
+    )
     reached: set[str] = set()
+    test_reached = False
     try:
         accepted, fields = client.ask("icon_overlay_file_status", root)
-        if accepted and fields == ["up to date"]:
-            return State(checked_at=now)
-        if not accepted or fields != ["syncing"]:
+        if not accepted or fields not in (["up to date"], ["syncing"]):
             raise Busy(f"unexpected status for the Dropbox folder: {fields}")
-        walk.answers[root] = True
+        walk.answers[root] = fields == ["syncing"]
         try:
             accepted, fields = client.ask("get_dropbox_status")
             new.client = fields if accepted else None
         except Busy as exc:
             log(f"the client's own status could not be read: {exc}")
+        check_test_file(client, new, root)
+        test_reached = True
         for name, _ in remembered:
             path = os.path.join(root, name)
+            walk.names.discard(name)
             # A folder above it may have become a symlink since.
-            if os.path.realpath(os.path.dirname(path)) == os.path.dirname(path) and walk.syncing(path):
+            in_place = os.path.realpath(os.path.dirname(path)) == os.path.dirname(path)
+            if in_place and can_wait(path, root) and walk.syncing(path):
                 walk.visit(path)
-            if path not in walk.unread:
+            # A folder left early for want of room was not asked about in full either.
+            left_early = walk.full and path in walk.visited and name not in walk.found
+            if path in walk.unread or left_early:
+                walk.names.add(name)
+            else:
                 reached.add(name)
-        walk.visit(root)
+        ask_about_new_files(walk, new)
+        if walk.answers[root]:
+            walk.visit(root)
     except Busy as exc:
         new.complete = False
         log(f"incomplete check: {exc}")
     if walk.unread:
         new.complete = False
         log(f"incomplete check, not readable: {walk.unread}")
+    if walk.full:
+        new.complete = False
+        log(f"incomplete check: more than {MAX_ITEMS} items are waiting")
 
     up_to_date = new.client == ["Up to date"]
+    if new.test and state.test and new.test.name == state.test.name:
+        wait(new.test, elapsed, up_to_date, asked=test_reached)
     for name, item in remembered:
         if not still_the_same(os.path.join(root, name), item):
             continue
-        if name in walk.found:
-            item.waited += elapsed
-            item.stuck = (
-                item.stuck
-                or (up_to_date and item.waited >= STUCK_WHEN_UP_TO_DATE_S)
-                or item.waited >= STUCK_ALWAYS_S
-            )
-        elif name in reached:
+        if name not in walk.found and name in reached:
             continue
-        else:
-            item.waited += elapsed
+        wait(item, elapsed, up_to_date, asked=name in walk.found)
         new.items[name] = item
     for name, item in walk.found.items():
         new.items.setdefault(name, item)
 
-    if new.stuck():
+    if new.stuck() or (new.test and new.test.stuck):
         new.stall = True
     elif new.complete:
         new.stall, new.notified_at = False, None
     return new
+
+
+def wait(item: Item | TestFile, elapsed: float, up_to_date: bool, asked: bool) -> None:
+    """Add to what has waited. Only something asked about at this check can become stuck."""
+    item.waited += elapsed
+    if asked and (item.waited >= STUCK_ALWAYS_S or (up_to_date and item.waited >= STUCK_WHEN_UP_TO_DATE_S)):
+        item.stuck = True
+
+
+def check_test_file(client: Client, new: State, root: str) -> None:
+    """Ask about this host's test file, and replace it once it has synced."""
+    try:
+        new.test, new.test_problem = test_file(client, new.test, os.path.join(root, TEST_FOLDER), new.checked_at)
+    except OSError as exc:
+        new.test, new.test_problem, new.failed = None, str(exc), True
+        log(f"the test file could not be kept: {exc}")
+
+
+def test_file(client: Client, known: TestFile | None, folder: str, now: float) -> tuple[TestFile | None, str | None]:
+    """The test file that waits after this check, or why there is none to go by."""
+    host = socket.gethostname()
+    os.makedirs(folder, exist_ok=True)
+    matches = (re.fullmatch(re.escape(host) + r"-(\d+)", name) for name in os.listdir(folder))
+    times = sorted(int(match[1]) for match in matches if match)
+    if times:
+        name = f"{host}-{times[-1]}"
+        accepted, fields = client.ask("icon_overlay_file_status", os.path.join(folder, name))
+        if not accepted or fields != ["up to date"]:
+            for old in times[:-1]:
+                os.unlink(os.path.join(folder, f"{host}-{old}"))
+            if accepted and fields == ["syncing"]:
+                return known if known and known.name == name else TestFile(name), None
+            problem = f'it reads "{", ".join(fields)}"' if accepted else "the client does not know it"
+            log(f"the test file is of no use: {problem}")
+            return None, problem
+    # Only a new file shows whether it has synced; one the client knows reads "up to date" for good.
+    name = f"{host}-{max(int(now), times[-1] + 1 if times else 0)}"
+    with open(os.path.join(folder, name), "x", encoding="utf-8") as out:
+        out.write(f"dropbox-stall-watch on {host} replaces this file whenever it has synced.\n")
+    for old in times:
+        os.unlink(os.path.join(folder, f"{host}-{old}"))
+    return TestFile(name), None
+
+
+def ask_about_new_files(walk: Walk, new: State) -> None:
+    """Ask once about each file that has reached the age for it, and move the position along."""
+    end = int((new.checked_at - ASK_AT_AGE_S) * 1e9)
+    if new.position is None or new.position[0] > int(new.checked_at * 1e9):
+        new.position = (end - int(FIRST_LIST_S * 1e9), "")
+    for place in new_files(walk.root, new.position, end, walk.client.deadline):
+        if len(walk.names) >= MAX_ITEMS:
+            walk.full = True
+            return
+        path = os.path.join(walk.root, place[1])
+        if walk.syncing(path):
+            walk.add(path)
+        new.position = place
+    new.position = (end, "")
 
 
 def duration(seconds: float) -> str:
@@ -294,6 +449,12 @@ def client_says(state: State) -> str:
 
 def message(state: State) -> tuple[str, str]:
     stuck = state.stuck()
+    if not stuck:
+        return (
+            f"Dropbox has not synced a test file for {duration(state.test.waited)} ({socket.gethostname()})",
+            f"New files on this host are probably not reaching your others. {client_says(state)}\n"
+            "Try restarting the client. Details: dropbox-stall-watch --report",
+        )
     count = f"{'' if state.complete else 'at least '}{len(stuck)} item{'' if len(stuck) == 1 else 's'}"
     oldest = duration(max(item.waited for item in stuck.values()))
     return (
@@ -325,7 +486,7 @@ def notify(summary: str, body: str) -> bool:
 
 def alert(state: State, send: Callable[[str, str], bool]) -> bool:
     """Send the stall's first alert or its daily reminder when one is due."""
-    if not state.stuck():
+    if not state.stuck() and not (state.test and state.test.stuck):
         return False
     if state.notified_at is not None and state.checked_at - state.notified_at < REMIND_AFTER_S:
         return False
@@ -339,13 +500,17 @@ def report(state: State) -> str:
     if not state.checked_at:
         return "No check has run yet."
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(state.checked_at))
+    note = f" The test file is of no use: {state.test_problem}." if state.test_problem else ""
     if not state.stall:
         how = "" if state.complete else " was incomplete, see journalctl --user -u dropbox-stall-watch"
-        return f"No stall on record (last check {when}{how}; {len(state.items)} items syncing)."
+        return f"No stall on record (last check {when}{how}; {len(state.items)} items syncing).{note}"
     stuck = state.stuck()
+    if not stuck and not (state.test and state.test.stuck):
+        return f"A stall is on record (last check {when}, incomplete), but no item is known to be stuck now.{note}"
+    summary, body = message(state)
+    lines = [f"{summary}, last check {when}", body.splitlines()[0], *([note.strip()] if note else []), ""]
     if not stuck:
-        return f"A stall is on record (last check {when}, incomplete), but no item is known to be stuck now."
-    lines = [f"{message(state)[0]}, last check {when}", f"In {folder_of(list(stuck))}. {client_says(state)}", ""]
+        return "\n".join([*lines, f"What to try: {RESTART[0].lower()}{RESTART[1:]}"])
     lines += [f"  {duration(item.waited):>9}  {name}" for name, item in stuck.items()]
     return "\n".join([*lines, "", REMEDIES])
 
@@ -359,10 +524,17 @@ def load(path: Path) -> State:
         }
         client = None if raw["client"] is None else [str(line) for line in raw["client"]]
         notified_at = None if raw["notified_at"] is None else float(raw["notified_at"])
-        return State(float(raw["checked_at"]), bool(raw["complete"]), client, items, bool(raw["stall"]), notified_at)
+        # State from before the test file has none of these.
+        test, problem, position = raw.get("test"), raw.get("test_problem"), raw.get("position")
+        return State(
+            float(raw["checked_at"]), bool(raw["complete"]), client, items, bool(raw["stall"]), notified_at,
+            test and TestFile(str(test["name"]), float(test["waited"]), bool(test["stuck"])),
+            problem and str(problem),
+            position=position and (int(position[0]), str(position[1])),
+        )
     except FileNotFoundError:
         return State()
-    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+    except (ValueError, TypeError, LookupError, AttributeError) as exc:
         log(f"starting afresh, the saved state is damaged: {exc!r}")
         return State()
 
@@ -402,7 +574,7 @@ def main() -> int:
     save(state_path, state)  # before alerting: an unwritable state must not alert at every check
     if alert(state, notify):
         save(state_path, state)
-    return 0
+    return 1 if state.failed else 0
 
 
 if __name__ == "__main__":
