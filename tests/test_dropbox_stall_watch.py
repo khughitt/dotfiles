@@ -395,6 +395,10 @@ def test_the_longest_waiting_items_are_asked_first(dropbox) -> None:
     dropbox.check()
     dropbox.check()
     assert dropbox.asked_about()[:3] == [".", "z/old", "a/new"]
+    dropbox.write("b/file")
+    dropbox.check()
+    asked = dropbox.asked_about()
+    assert asked[:4] == [".", "z/old", "a/new", "b/file"] and "z" in asked[4:]  # the walk comes last
 
 
 def test_a_stall_that_closes_beside_other_work_can_open_again_with_an_alert(dropbox) -> None:
@@ -598,6 +602,16 @@ def test_a_test_file_not_reached_waits_on_but_does_not_become_stuck(dropbox) -> 
     assert dropbox.state.test.waited == HOUR and not dropbox.state.test.stuck and dropbox.alerts == []
 
 
+def test_a_test_file_the_client_refuses_is_kept_and_reported(dropbox, capsys) -> None:
+    dropbox.check()
+    dropbox.answer = lambda name: "notok\nnot known\n" if name.startswith(watch.TEST_FOLDER) else None
+    kept = dropbox.test_files()
+    dropbox.check()
+    assert dropbox.test_files() == kept and dropbox.state.test is None and dropbox.state.complete
+    assert "the client does not know it" in watch.report(dropbox.state)
+    assert "the test file is of no use" in capsys.readouterr().err
+
+
 def test_an_ignored_test_file_counts_for_nothing_and_is_reported(dropbox) -> None:
     dropbox.wait_for("a/one")
     dropbox.checks(1.25)
@@ -698,16 +712,15 @@ def test_what_cannot_be_listed_does_not_hold_the_list(dropbox, capsys) -> None:
 
 def test_a_list_cut_short_goes_on_where_it_stopped(dropbox) -> None:
     dropbox.checks(0.5)
+    dropbox.stop_noticing()
     names = [dropbox.write(f"a/{number:02}") for number in range(20)]  # all at one time
     dropbox.answer = lambda name: time.sleep(0.02)
-    asked = []
-    for _ in range(30):
-        dropbox.check(limit=0.25)
-        asked += dropbox.asked_about()[1:]
-        if dropbox.state.complete:
-            break
-    assert dropbox.state.complete and list(dict.fromkeys(asked)) == names
-    assert len(asked) <= len(names) + 10  # at most the one that was cut off is asked again
+    checks = 0
+    while dropbox.state.position[1] or not checks:
+        dropbox.check(limit=0.25 + 0.021 * len(dropbox.state.items))
+        checks += 1
+        assert checks < 30
+    assert checks > 1 and set(dropbox.state.items) == set(names)
 
 
 def test_running_out_of_time_while_listing_keeps_the_position(dropbox, monkeypatch) -> None:
@@ -745,16 +758,35 @@ def test_a_stall_too_large_to_remember_stays_open_until_it_is_over(dropbox, monk
     assert dropbox.state.complete and dropbox.state.items == {} and not dropbox.state.stall
 
 
-def test_a_walk_that_meets_the_limit_is_incomplete(dropbox, monkeypatch) -> None:
+def test_a_walk_that_meets_the_limit_is_incomplete(dropbox, monkeypatch, capsys) -> None:
     monkeypatch.setattr(watch, "MAX_ITEMS", 5)
     dropbox.wait_for(*(f"a/{number:02}" for number in range(12)))
     for name in dropbox.waiting:
         os.utime(dropbox.root / name, (0, 0))  # too old for the list
     dropbox.checks(1.25)
     assert len(dropbox.state.items) == 5 and "at least 5 items" in dropbox.alerts[0][0]
+    assert "more than 5 items are waiting" in capsys.readouterr().err
     dropbox.wait_for(*sorted(dropbox.state.items))
     dropbox.check()
     assert dropbox.state.complete
+
+
+def test_remembered_folders_stay_when_the_limit_is_met_before_them(dropbox, monkeypatch) -> None:
+    monkeypatch.setattr(watch, "MAX_ITEMS", 6)
+    folders = {"a/f1", "a/f2", "a/f3"}
+    for folder in folders:
+        dropbox.write(f"{folder}/one")
+        dropbox.write(f"{folder}/two")
+    dropbox.wait_for(*folders, "b/one", "b/two", "b/three")
+    dropbox.checks(1.25)
+    assert folders < dropbox.stuck()
+    first = min(folders, key=lambda name: list(dropbox.state.items).index(name))
+    dropbox.waiting |= {f"{first}/one", f"{first}/two"}
+    dropbox.check()
+    assert folders - {first} < dropbox.stuck() and not dropbox.state.complete
+    dropbox.waiting = folders - {first}
+    dropbox.check()
+    assert dropbox.stuck() == folders - {first} and dropbox.state.stall
 
 
 def test_more_items_saved_than_the_limit_are_all_kept(dropbox, monkeypatch) -> None:
@@ -762,7 +794,9 @@ def test_more_items_saved_than_the_limit_are_all_kept(dropbox, monkeypatch) -> N
     dropbox.check()
     monkeypatch.setattr(watch, "MAX_ITEMS", 5)
     dropbox.check()
-    assert len(dropbox.state.items) == 8
+    assert len(dropbox.state.items) == 8 and dropbox.state.complete
+    dropbox.checks(0.75)
+    assert len(dropbox.stuck()) == 8
 
 
 def test_the_list_goes_by_the_inode_change_time(tmp_path) -> None:

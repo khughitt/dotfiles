@@ -334,7 +334,9 @@ def check_with(client: Client, state: State, root: str, now: float) -> State:
             in_place = os.path.realpath(os.path.dirname(path)) == os.path.dirname(path)
             if in_place and can_wait(path, root) and walk.syncing(path):
                 walk.visit(path)
-            if path in walk.unread:
+            # A folder left early for want of room was not asked about in full either.
+            left_early = walk.full and path in walk.visited and name not in walk.found
+            if path in walk.unread or left_early:
                 walk.names.add(name)
             else:
                 reached.add(name)

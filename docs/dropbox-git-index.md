@@ -142,8 +142,10 @@ itself look finished, so each check looks in four places:
 
 Something counts as stuck after an hour if the client says `Up to date`, and after 12 hours whatever
 the client says. You get one critical notification per stall and one reminder a day, and
-`dotfiles-health` warns meanwhile. A client you stopped is not a stall. What waited is kept, and
-reported again if it is still stuck an hour after the client is back.
+`dotfiles-health` warns meanwhile. A client you stopped is not a stall: a check that finds it stopped
+closes the stall but keeps what waited, and reports it again an hour after the client is back. A
+restart between two checks goes unseen, so no new alert follows. To see whether it helped, read
+`dropbox-stall-watch --report` after a check or two.
 
 `dropbox-stall-watch --report` prints the stuck items and what to try. Only the restart applies when
 the test file alone is stuck:
@@ -165,10 +167,10 @@ the test file alone is stuck:
    the items share no other, do this for each item's own folder, or for the item itself.
 
 Limits: it does not see new contents of an existing file that alone fail to sync, since such a file
-reads `up to date`, nor files inside a folder that was moved or renamed. It remembers at most 200
-items, so a larger count is a minimum. No real stall has happened since this was written. Delays of
-about ten minutes are ordinary. If the other host lacks a file and nothing was reported, ask about
-that file: `dropbox-cli filestatus <file>`.
+reads `up to date`, nor files inside a folder that was moved or renamed, nor symlinks whose target is
+missing. It remembers at most 200 items, so a larger count is a minimum. No real stall has happened
+since this was written. Delays of about ten minutes are ordinary. If the other host lacks a file and
+nothing was reported, ask about that file: `dropbox-cli filestatus <file>`.
 
 ## Launch path
 
