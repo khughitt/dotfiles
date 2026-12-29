@@ -5,3 +5,5 @@ Description=Report files that Dropbox has stopped syncing
 Type=oneshot
 ExecStart=%h/bin/dropbox-stall-watch
 TimeoutStartSec=120s
+Nice=19
+IOSchedulingClass=idle
