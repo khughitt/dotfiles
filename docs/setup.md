@@ -235,6 +235,13 @@ repository holds more than 6,700 loose objects, or its `gc.pruneExpire` is not
 `never`. Set that before enabling the timer, as the Tasks guide describes under
 [packing the records repository](https://github.com/khughitt/tasks/blob/main/docs/records-sync.md#pack-the-records-repository).
 
+The overlay repository holds the private task records of linked projects. It lives in
+`/mnt/ssd/overlay` on the same host, outside Dropbox. `overlay-publish.timer`,
+`overlay-backup.timer` and a daily `overlay-pack.timer` look after it the same way. The
+first two read `overlay-push.toml` and `overlay-backup.toml` in `~/.config/tasks`. All
+three are enabled by hand, after setting the overlay's `gc.pruneExpire` to `never`. Health
+does not check them, but `systemd-failed-watch` reports a run that fails.
+
 The base link manifest installs the registered ops checkout's `ops-policy` and
 `gh` wrapper in `~/.local/bin`. Keep that directory ahead of the real `gh` on
 PATH. The wrapper needs the real CLI's `gh auth token --no-refresh` for agent

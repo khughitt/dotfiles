@@ -1,0 +1,15 @@
+[Unit]
+Description=Pack loose objects in the overlay repository
+ConditionHost=titan
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/ssd/overlay
+# The command and its reasons are in records-pack.service. A run that meets another
+# Git process's pack lock fails, and the next day's run packs what it left.
+ExecStart=/usr/bin/git repack -d -l -q --geometric=2 --write-midx
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=5min
+TimeoutStopSec=15s
+KillMode=control-group

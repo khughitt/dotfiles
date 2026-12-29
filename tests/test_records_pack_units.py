@@ -14,10 +14,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def unit(suffix):
+def unit(suffix, store="records"):
     links = tomllib.loads((ROOT / "install-linux.toml").read_text())["links"]
     parsed = ConfigParser(interpolation=None)
-    assert parsed.read(ROOT / links[f"$XDG_CONFIG_HOME/systemd/user/records-pack.{suffix}"])
+    assert parsed.read(ROOT / links[f"$XDG_CONFIG_HOME/systemd/user/{store}-pack.{suffix}"])
     return parsed
 
 
@@ -59,6 +59,18 @@ def test_job_runs_hourly_on_the_publishing_host():
     assert timer["Timer"]["OnCalendar"] == "*-*-* *:20:00"
     assert timer["Timer"].getboolean("Persistent")
     assert timer["Timer"]["Unit"] == "records-pack.service"
+    assert timer["Install"]["WantedBy"] == "timers.target"
+
+
+def test_overlay_is_packed_daily_by_the_records_command():
+    service, timer = unit("service", "overlay"), unit("timer", "overlay")
+    host = unit("service")["Unit"]["ConditionHost"]
+    assert service["Unit"]["ConditionHost"] == timer["Unit"]["ConditionHost"] == host
+    assert service["Service"]["WorkingDirectory"] == "/mnt/ssd/overlay"
+    assert service["Service"]["ExecStart"] == unit("service")["Service"]["ExecStart"]
+    assert timer["Timer"]["OnCalendar"] == "*-*-* 04:20:00"
+    assert timer["Timer"].getboolean("Persistent")
+    assert timer["Timer"]["Unit"] == "overlay-pack.service"
     assert timer["Install"]["WantedBy"] == "timers.target"
 
 

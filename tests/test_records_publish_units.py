@@ -1,4 +1,4 @@
-"""Check the disabled records jobs and their operator entry points."""
+"""Check the jobs that publish and back up the task records and the overlay."""
 
 from configparser import ConfigParser
 from pathlib import Path
@@ -12,12 +12,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize(
-    "operation,timer_schedule",
-    [("push", ("OnUnitActiveSec", "30min")), ("backup", ("OnCalendar", "daily"))],
+    "store,operation,timer_schedule",
+    [
+        ("records", "push", ("OnUnitActiveSec", "30min")),
+        ("records", "backup", ("OnCalendar", "daily")),
+        ("overlay", "push", ("OnUnitActiveSec", "30min")),
+        ("overlay", "backup", ("OnCalendar", "*-*-* 00:30:00")),
+    ],
 )
-def test_records_job_is_bound_to_one_host_and_explicit_config(operation, timer_schedule):
+def test_job_is_bound_to_one_host_and_explicit_config(store, operation, timer_schedule):
     manifest = tomllib.loads((ROOT / "install-linux.toml").read_text())["links"]
-    job = "records-publish" if operation == "push" else "records-backup"
+    job = f"{store}-publish" if operation == "push" else f"{store}-backup"
     units = {}
     for suffix in ("service", "timer"):
         name = f"{job}.{suffix}"
@@ -50,4 +55,4 @@ def test_records_job_is_bound_to_one_host_and_explicit_config(operation, timer_s
         assert publisher == publication["Unit"]["ConditionHost"]
     executable, *args = shlex.split(units["service"]["Service"]["ExecStart"])
     assert executable == "%h/.cargo/bin/tasks"
-    assert args == ["records", operation, "--config", f"%E/tasks/records-{operation}.toml"]
+    assert args == ["records", operation, "--config", f"%E/tasks/{store}-{operation}.toml"]
