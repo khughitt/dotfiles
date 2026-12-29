@@ -173,6 +173,10 @@ if [[ $# -eq 3 && "$1" == config && "$2" == export && "$3" == merged ]]; then
   exec /usr/bin/noctalia "$@"
 fi
 if [[ $# -eq 2 && "$1" == theme && "$2" == --list-templates ]]; then
+  if [[ -n "${NOCTALIA_TEMPLATE_LIST:-}" ]]; then
+    printf '%s\n' "$NOCTALIA_TEMPLATE_LIST"
+    exit 0
+  fi
   exec /usr/bin/noctalia "$@"
 fi
 printf 'unexpected Noctalia test command:' >&2
@@ -343,7 +347,7 @@ child_env() {
     KERNEL_GATE_CONF="${tmp}/kernel-gate.conf" KERNEL_GATE_HELPER="${tmp}/kernel-gate"
   )
   for name in SYSTEMCTL_LOG NOCTALIA_ENABLE_STATUS NOCTALIA_LOG \
-      NOCTALIA_PLUGIN_LIST NOCTALIA_PLUGIN_LIST_STATUS NOCTALIA_TEST_LOG \
+      NOCTALIA_PLUGIN_LIST NOCTALIA_PLUGIN_LIST_STATUS NOCTALIA_TEMPLATE_LIST NOCTALIA_TEST_LOG \
       NOCTALIA_TEST_THEME_MODE NOCTALIA_TEST_THEME_MODE_STATUS \
       NOCTALIA_TEST_TEMPLATES_APPLY_STATUS NOCTALIA_WALLPAPER_PATH \
       PRISM_DOCTOR_LOG PRISM_DOCTOR_STATUS PRISM_REQUIREMENTS_STATUS PRISM_TEST_HOSTNAME \
@@ -1553,6 +1557,25 @@ test_dotfiles_health_fails_when_plugin_list_is_unavailable() {
   (( exit_status != 0 )) || fail "health accepted unavailable Noctalia plugin IPC"
   [[ "$output" == *"Noctalia"* && "$output" == *"plugin"* ]] || \
     fail "health did not identify unavailable Noctalia plugin IPC: ${output}"
+}
+
+test_dotfiles_health_reads_long_noctalia_listings() {
+  local tmp output plugins templates
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  # Longer than a pipe holds, with every wanted line first.
+  plugins=$(printf 'khughitt/%s [local] 1.0.0 enabled\n' \
+    wali-panel prism resource-pressure-alert familiar
+    printf 'other/plugin-%04d [community] 1.0.0 disabled\n' {1..2500})
+  templates=$(printf '  %s user\n' glow nvim claude codex lsd fzf fastfetch
+    printf '  template-%04d builtin with a long description\n' {1..2500})
+  (( ${#plugins} > 65536 && ${#templates} > 65536 )) || fail "the listings fit in a pipe"
+
+  output=$(NOCTALIA_PLUGIN_LIST="$plugins" NOCTALIA_TEMPLATE_LIST="$templates" \
+    run_health "$tmp" --skip-systemd 2>&1) || \
+    fail "health rejected enabled plugins and templates in long listings: ${output}"
 }
 
 test_dotfiles_health_offline_flag_skips_only_plugin_ipc() {

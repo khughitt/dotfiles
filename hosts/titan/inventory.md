@@ -490,7 +490,7 @@ validate kernel, boot, device or other classes.
 - **Scope:** system
 - **Observed:** 2026-12-28
 - **Installed path:** `/etc/systemd/system/audio-latency.service` and `audio-latency.timer`; the timer is enabled
-- **Effective value:** `schedutil` on all 32 CPUs until the units are installed; after that `performance` from 16:00 to 22:00 local time and `schedutil` otherwise; driver `acpi-cpufreq`
+- **Effective value:** `performance` on all 32 CPUs from 16:00 to 22:00 local time (read back at 20:00) and `schedutil` otherwise (the 22:00 switch not yet read back); driver `acpi-cpufreq`
 - **Inspect:** `systemctl list-timers audio-latency.timer; journalctl -u audio-latency.service -n 5; cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_driver; cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort | uniq -c`
 - **Mechanism:** a timer starts a oneshot unit 30 seconds after boot, at 16:00 and at 22:00; the unit loads `acpi-cpufreq`, reads the clock and writes the governor for that hour to every policy
 - **Winning source:** `/etc/systemd/system/audio-latency.service`; it overrides the kernel's build default, and no `cpupower` unit, udev rule or tmpfiles entry writes `scaling_governor`
@@ -498,7 +498,7 @@ validate kernel, boot, device or other classes.
 - **Confidence:** traced
 - **Package owner:** none
 - **Tracked source:** `hosts/titan/etc/systemd/system/audio-latency.service` and `audio-latency.timer`
-- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Installed matches source:** yes — `just drift` 2026-12-28
 - **Persistence:** service-managed — applied at every boot and at 16:00 and 22:00; a runtime write lasts until the next of these
 - **Previous value:** `schedutil` (the kernel default), apart from runtime trials of `performance` from 2026-10-02 and 2026-11-21 that each ended at a reboot
 - **Vendor default:** `schedutil` — `CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y` in `linux 7.3.6-arch1-1`
@@ -510,7 +510,7 @@ validate kernel, boot, device or other classes.
 - **Scope:** system
 - **Observed:** 2026-12-28
 - **Installed path:** `/etc/systemd/system/audio-latency.service` and `audio-latency.timer`; the timer is enabled
-- **Effective value:** `enabled` = `[always]` until the units are installed; after that `[madvise]` from 16:00 to 22:00 local time and `[always]` otherwise; `defrag` = `[madvise]`, the kernel default, throughout
+- **Effective value:** `enabled` = `[madvise]` from 16:00 to 22:00 local time (read back at 20:00) and `[always]` otherwise (the 22:00 switch not yet read back); `defrag` = `[madvise]`, the kernel default, throughout
 - **Inspect:** `cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag`
 - **Mechanism:** the same timer and oneshot unit write `enabled`; nothing writes `defrag`
 - **Winning source:** `/etc/systemd/system/audio-latency.service`; it overrides the kernel's build default for `enabled`, and nothing else writes either file
@@ -518,7 +518,7 @@ validate kernel, boot, device or other classes.
 - **Confidence:** traced
 - **Package owner:** none
 - **Tracked source:** `hosts/titan/etc/systemd/system/audio-latency.service` and `audio-latency.timer`
-- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Installed matches source:** yes — `just drift` 2026-12-28
 - **Persistence:** service-managed — applied at every boot and at 16:00 and 22:00; a runtime write lasts until the next of these
 - **Previous value:** `always` / `madvise` (the kernel defaults), apart from the same runtime trials as the governor, which used `madvise` / `defer`
 - **Vendor default:** `always` / `madvise` — `CONFIG_TRANSPARENT_HUGEPAGE_ALWAYS=y` in `linux 7.3.6-arch1-1`, and `mm/huge_memory.c` v7.2 line 68
