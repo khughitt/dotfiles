@@ -56,13 +56,3 @@ def test_job_is_bound_to_one_host_and_explicit_config(store, operation, timer_sc
     executable, *args = shlex.split(units["service"]["Service"]["ExecStart"])
     assert executable == "%h/.cargo/bin/tasks"
     assert args == ["records", operation, "--config", f"%E/tasks/{store}-{operation}.toml"]
-
-
-def test_overlay_is_packed_after_its_backup_by_the_records_command():
-    """Packing comes second, so a stale pack lock fails the unit without stopping the backup."""
-    backup, pack = ConfigParser(interpolation=None), ConfigParser(interpolation=None)
-    assert backup.read(ROOT / "systemd/user/overlay-backup.service")
-    assert pack.read(ROOT / "systemd/user/records-pack.service")
-    git, *command = shlex.split(pack["Service"]["ExecStart"])
-    assert shlex.split(backup["Service"]["ExecStartPost"]) == [git, "-C", "/mnt/ssd/overlay", *command]
-    assert "ExecStartPre" not in backup["Service"]

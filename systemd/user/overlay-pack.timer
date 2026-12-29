@@ -1,0 +1,11 @@
+[Unit]
+Description=Pack the overlay repository daily
+ConditionHost=titan
+
+[Timer]
+OnCalendar=*-*-* 04:20:00
+Persistent=true
+Unit=overlay-pack.service
+
+[Install]
+WantedBy=timers.target
