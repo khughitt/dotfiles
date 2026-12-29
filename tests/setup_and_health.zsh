@@ -2723,6 +2723,42 @@ ${output}"
     fail "health flagged a symlink routed out of the tree"
 }
 
+test_dotfiles_health_warns_while_a_dropbox_stall_is_on_record() {
+  local tmp fixture state output
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home/.dropbox" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  state="${tmp}/home/.local/state/dotfiles/dropbox-stall-watch.json"
+  mkdir -p "${state:h}"
+
+  output=$(run_health "$tmp" --skip-systemd 2>&1) || true
+  [[ "$output" == *"[OK] Dropbox stalls: No check has run yet."* ]] || \
+    fail "health did not accept a host without a check: ${output}"
+
+  print -r -- '{"checked_at": 1000000, "complete": true, "client": ["Up to date"], "items":
+    {"a/one": {"size": 1, "mtime_ns": 1, "waited": 7200, "stuck": true}},
+    "stall": true, "notified_at": null}' > "$state"
+  output=$(run_health "$tmp" --skip-systemd 2>&1) || true
+  [[ "$output" == *"[WARN] Dropbox has not finished syncing 1 item for 2 hours"*"dropbox-stall-watch --report"* ]] || \
+    fail "health did not warn about the stall: ${output}"
+
+  print -r -- '{"checked_at": 1000000, "complete": true, "client": null, "items": {},
+    "stall": false, "notified_at": null}' > "$state"
+  output=$(run_health "$tmp" --skip-systemd 2>&1) || true
+  [[ "$output" == *"[OK] Dropbox stalls: No stall on record"* ]] || \
+    fail "health did not accept a finished stall: ${output}"
+
+  fixture="${tmp}/repo"
+  mkdir -p "${fixture}/bin" "${fixture}/lib"
+  cp "${repo_root}/bin/dotfiles-health" "${fixture}/bin/"
+  cp "${repo_root}/lib/dotfiles-setup-data.bash" "${fixture}/lib/"
+  local repo_root="$fixture"
+  output=$(run_health "$tmp" --skip-systemd 2>&1) || true
+  [[ "$output" == *"[WARN] the Dropbox stall report could not be read"* ]] || \
+    fail "health did not warn that the stall report cannot run: ${output}"
+}
+
 test_dotfiles_health_rejects_missing_or_external_prism_contexts() {
   local tmp fixture output exit_status context_state
   tmp=$(make_tmpdir)

@@ -1,0 +1,7 @@
+[Unit]
+Description=Report files that Dropbox has stopped syncing
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/dropbox-stall-watch
+TimeoutStartSec=120s

@@ -748,6 +748,20 @@ else
     done
 fi
 
+# Only the first line: the rest lists every stuck item and the remedies.
+check_dropbox_stall() {
+    local report
+    if ! report="$("${DOTS_HOME}/bin/dropbox-stall-watch" --report 2>&1)"; then
+        warn "the Dropbox stall report could not be read: ${report}"
+        return
+    fi
+    report="${report%%$'\n'*}"
+    case "$report" in
+        "No stall on record"* | "No check has run yet"*) pass "Dropbox stalls: ${report}" ;;
+        *) warn "${report}; see dropbox-stall-watch --report" ;;
+    esac
+}
+
 check_no_machine_specific_links
 check_noctalia_generated_is_not_in_tree
 # Both checks guard what Dropbox would carry to the other machine; without a
@@ -757,6 +771,7 @@ if dotfiles_dropbox_present; then
         check_declared_dropbox_ignores_applied
     fi
     check_config_dirs_do_not_leak
+    check_dropbox_stall
 else
     pass "Dropbox is not configured on this host (~/.dropbox absent); skipping per-machine sync checks"
 fi

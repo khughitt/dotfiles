@@ -36,6 +36,8 @@ include = [
 "$XDG_CONFIG_HOME/systemd/user/records-pack.timer" = "systemd/user/records-pack.timer"
 "$XDG_CONFIG_HOME/systemd/user/systemd-failed-watch.service" = "systemd/user/systemd-failed-watch.service"
 "$XDG_CONFIG_HOME/systemd/user/systemd-failed-watch.timer" = "systemd/user/systemd-failed-watch.timer"
+"$XDG_CONFIG_HOME/systemd/user/dropbox-stall-watch.service" = "systemd/user/dropbox-stall-watch.service"
+"$XDG_CONFIG_HOME/systemd/user/dropbox-stall-watch.timer" = "systemd/user/dropbox-stall-watch.timer"
 
 [retired]
 "$XDG_CONFIG_HOME/fcitx" = "fcitx"
