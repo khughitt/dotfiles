@@ -54,6 +54,19 @@ expect 'just <build>' -- build
 expect 'just <build>' HOSTKIT_BUILD_CPUS= -- build
 expect 'just <build>' $on OPS_WORKERS=2 -- build
 
+# just's own completion calls the function on every TAB.
+expect 'just <--> <just> <build>' $on JUST_COMPLETE=zsh -- -- just build
+
+# Without the setting there is no function, so `time just` keeps working. An agent shell
+# can inherit the function without the setting: that must reach just as well.
+source_dev='source "$1"'
+kind=$(env -i PATH="$tmp:/usr/bin:/bin" HOME="$tmp" \
+  zsh -f -c "$source_dev; whence -w just" zsh "$repo_root/shell/functions.d/dev.zsh")
+[[ $kind == 'just: command' ]] || { print -u2 -r -- "FAIL: unset host: $kind"; exit 1; }
+got=$(env -i PATH="$tmp:/usr/bin:/bin" HOME="$tmp" $on \
+  zsh -f -c "$source_dev; unset HOSTKIT_BUILD_CPUS; just build" zsh "$repo_root/shell/functions.d/dev.zsh")
+[[ $got == 'just <build>' ]] || { print -u2 -r -- "FAIL: inherited function: $got"; exit 1; }
+
 # The exit status is the build's own, on both routes.
 for recipe in build test; do
   rc=0

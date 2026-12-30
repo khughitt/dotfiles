@@ -34,15 +34,20 @@ function down {
 # just build and its like
 # These recipes often start one compiler per CPU. Where the host sets HOSTKIT_BUILD_CPUS
 # they run under host-budget, which lowers that count to its current ceiling. An
-# OPS_WORKERS already set means the count is chosen; `command just` skips the budget.
-function just {
-  if [[ -n ${HOSTKIT_BUILD_CPUS-} && -z ${OPS_WORKERS-} &&
-        -n ${argv[(r)(build|install|check-code)]-} ]]; then
-    command host-budget run --cpus "$HOSTKIT_BUILD_CPUS" -- just "$@"
-  else
-    command just "$@"
-  fi
-}
+# OPS_WORKERS already set means the count is chosen; JUST_COMPLETE is just's completion
+# asking for names. `command just` skips the budget. The function is defined only on such
+# a host because zsh's `time` prints nothing for a function, and it checks the setting
+# again because an agent shell can inherit the function without it.
+if [[ -n ${HOSTKIT_BUILD_CPUS-} ]]; then
+  function just {
+    if [[ -n ${HOSTKIT_BUILD_CPUS-} && -z ${OPS_WORKERS-} && -z ${JUST_COMPLETE-} &&
+          -n ${argv[(r)(build|install|check-code)]-} ]]; then
+      command host-budget run --cpus "$HOSTKIT_BUILD_CPUS" -- just "$@"
+    else
+      command just "$@"
+    fi
+  }
+fi
 
 # find + basename -> fzf -> claude / codex
 function _fdab_review {

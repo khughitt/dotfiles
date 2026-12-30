@@ -58,12 +58,14 @@ with the host's declared sources.
 ## Builds from a terminal
 
 A build typed in an ordinary terminal is outside the burst slice and its limits. On a
-host whose private `shell/local/<host>.zsh` sets `HOSTKIT_BUILD_CPUS`, the interactive
-`just` command runs the `build`, `install` and `check-code` recipes as
-`host-budget run --cpus "$HOSTKIT_BUILD_CPUS" -- just ...`. `host-budget` lowers that
-count to the mode's ceiling for one scope, so 16 on Titan gives 8 workers by day and
-16 by night. Other recipes run as usual, and so does every recipe when `OPS_WORKERS`
-is already set. `command just build` skips the budget.
+host whose private `shell/local/<host>.env.zsh` sets `HOSTKIT_BUILD_CPUS`, without
+exporting it, the interactive `just` command runs as
+`host-budget run --cpus "$HOSTKIT_BUILD_CPUS" -- just ...` when one of its arguments is
+`build`, `install` or `check-code`. `host-budget` lowers that count to the mode's
+ceiling for one scope, so 16 on Titan gives 8 workers by day and 16 by night. Any other
+call runs as usual, and so does every call when `OPS_WORKERS` is already set.
+`command just build` skips the budget. There `just` is a shell function, which zsh's
+`time` does not report on: use `time (just build)`.
 
 Do not export `OPS_WORKERS` for a whole shell instead. Projects read it as a grant,
 some use one worker without it, and agent sessions would inherit it.
