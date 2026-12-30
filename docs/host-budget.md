@@ -41,6 +41,14 @@ leases may hold 8 CPUs across two jobs. By night, from 23:00, the figures are
 off the ceiling while an audio application (`bitwig`, `reaper` or `ardour`)
 runs. The policy file carries the memory limits and a comment on every key.
 
+Titan limits each burst job to 32 GiB of memory, without swap, in both modes. At
+the limit the kernel first takes back the job's file cache. A job that still
+needs more is killed whole and exits 137, with no message from `host-budget`;
+it takes a lease with `--memory` instead. The limit is
+set at launch, so a change reaches only new jobs, and it covers `host-budget run`
+alone: managed sessions, and commands a session runs directly or with
+`run --no-scope`, have no memory limit. Europa sets none.
+
 Work aliases live in the private shell configuration. Route the Claude work
 alias through the interactive `claude` command while retaining its home
 selection. The Codex work aliases already use the interactive command.
@@ -78,11 +86,11 @@ a policy file and needs no governor; `dotfiles-health` runs it on every host's
 Required keys and unknown keys are validated. The host file gives the values,
 and the `docs/host-budget.md` of the hostkit checkout is the reference for the
 commands, the policy keys, the exit codes and recovery. Thread variables plus
-CPU weight prioritize responsiveness; only the slice quotas and scope ceilings
-are hard limits. Missing policy, slice, storage or user-manager prerequisites
-fail with diagnostics; there is no silent environment-only fallback, and a
-worker count is not an idle-machine promise. Nothing here authorizes a desktop,
-audio-engine or host modification.
+CPU weight prioritize responsiveness; only the slice quotas, scope ceilings and
+burst memory limit are hard limits. Missing policy, slice, storage or
+user-manager prerequisites fail with diagnostics; there is no silent
+environment-only fallback, and a worker count is not an idle-machine promise.
+Nothing here authorizes a desktop, audio-engine or host modification.
 
 `budget.toml` in the same host directory is the policy of the grant-counting
 `host-budget` that the governor replaces. The current command refuses it. It
