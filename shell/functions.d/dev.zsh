@@ -31,6 +31,19 @@ function down {
   docker compose "${compose_args[@]}" down --remove-orphans
 }
 
+# just build and its like
+# These recipes often start one compiler per CPU. Where the host sets HOSTKIT_BUILD_CPUS
+# they run under host-budget, which lowers that count to its current ceiling. An
+# OPS_WORKERS already set means the count is chosen; `command just` skips the budget.
+function just {
+  if [[ -n ${HOSTKIT_BUILD_CPUS-} && -z ${OPS_WORKERS-} &&
+        -n ${argv[(r)(build|install|check-code)]-} ]]; then
+    command host-budget run --cpus "$HOSTKIT_BUILD_CPUS" -- just "$@"
+  else
+    command just "$@"
+  fi
+}
+
 # find + basename -> fzf -> claude / codex
 function _fdab_review {
   local client="$1" query="${2%.}" fname target

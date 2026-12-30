@@ -55,6 +55,19 @@ selection. The Codex work aliases already use the interactive command.
 Run `just drift` here to compare the installed units, policies and opt-in block
 with the host's declared sources.
 
+## Builds from a terminal
+
+A build typed in an ordinary terminal is outside the burst slice and its limits. On a
+host whose private `shell/local/<host>.zsh` sets `HOSTKIT_BUILD_CPUS`, the interactive
+`just` command runs the `build`, `install` and `check-code` recipes as
+`host-budget run --cpus "$HOSTKIT_BUILD_CPUS" -- just ...`. `host-budget` lowers that
+count to the mode's ceiling for one scope, so 16 on Titan gives 8 workers by day and
+16 by night. Other recipes run as usual, and so does every recipe when `OPS_WORKERS`
+is already set. `command just build` skips the budget.
+
+Do not export `OPS_WORKERS` for a whole shell instead. Projects read it as a grant,
+some use one worker without it, and agent sessions would inherit it.
+
 ## Jobs and leases
 
 `host-budget run -- COMMAND...` starts a burst job at once in its own scope of

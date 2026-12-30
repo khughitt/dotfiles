@@ -20,6 +20,7 @@ ZSH = [
     "task_json_search",
     "task_list_closed",
     "tdoc",
+    "just_budget",
     "config_contracts",
     "noctalia_config",
     "dropbox_ignore_flux",
