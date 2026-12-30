@@ -66,7 +66,8 @@ def test_overlay_is_packed_daily_by_the_records_command():
     service, timer = unit("service", "overlay"), unit("timer", "overlay")
     host = unit("service")["Unit"]["ConditionHost"]
     assert service["Unit"]["ConditionHost"] == timer["Unit"]["ConditionHost"] == host
-    assert service["Service"]["WorkingDirectory"] == "/mnt/ssd/overlay"
+    records = Path(unit("service")["Service"]["WorkingDirectory"])
+    assert service["Service"]["WorkingDirectory"] == str(records.with_name("overlay"))
     assert service["Service"]["ExecStart"] == unit("service")["Service"]["ExecStart"]
     assert timer["Timer"]["OnCalendar"] == "*-*-* 04:20:00"
     assert timer["Timer"].getboolean("Persistent")
