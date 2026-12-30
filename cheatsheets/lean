@@ -41,7 +41,7 @@ structure Point where
   x : Float
   y : Float
 
--- inductive types ("recursive sum types)
+-- inductive types
 inductive Bool where
   | false : Bool
   | true : Bool
@@ -77,7 +77,9 @@ def fives : String × Int := ("five", 5)
 
 -- sum types
 Sum α β 
-α⊕ β 
+α⊕ β       -- \oplus
+Option α   -- an α or nothing
+Except ε α -- an error or a result
 
 -- lists
 def colors : List String :=
@@ -148,9 +150,13 @@ rw [..]     -- rewrite "y" -> "x"
 rw [←, ..]  -- rewrite "x" -> "y"
 repeat rw [...]   -- multiple instances
 
+-- induction
+induction n with
+  | zero => ..
+  | succ n ih => ..
+
 -- suggestions
 by apply?
-
 
 --------------------------------------------------------------------------------
 -- sources:

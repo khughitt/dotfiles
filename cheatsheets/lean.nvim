@@ -2,8 +2,11 @@
 ,i        -- toggle infoview
 ,r        -- restart lean server
 
--- infoview
+-- nav
+ctrl-up     -- focus edior
+ctrl-down   -- focus term
 
+-- infoview
 
 
 --
