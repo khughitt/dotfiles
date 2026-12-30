@@ -23,8 +23,10 @@ io_level = 7
 start = "05:00"
 max_cpus = 24            # the CPUs all governed work may use together
 # cpus: a burst job's workers on a loaded host; max_cpus: the ceiling of one session or
-# burst scope; min_pool: the CPUs burst work keeps whatever is leased.
-burst = { cpus = 2, max_cpus = 8, min_pool = 4 }
+# burst scope; min_pool: the CPUs burst work keeps whatever is leased. memory_max: what
+# one burst job may hold, file cache included and without swap; at the limit the kernel
+# kills the whole job. A larger job takes a lease with --memory. Sessions have no limit.
+burst = { cpus = 2, max_cpus = 8, min_pool = 4, memory_max = "32G" }
 # What leases may hold together, how many may exist, the memory kept free of them, and
 # how long a lease that is not in use lasts.
 steady = { pool_cpus = 8, max_jobs = 2, pool_memory = "64G", memory_headroom = "8G", idle_release = "30m" }
@@ -32,7 +34,7 @@ steady = { pool_cpus = 8, max_jobs = 2, pool_memory = "64G", memory_headroom = "
 [modes.night]
 start = "23:00"
 max_cpus = 24
-burst = { cpus = 4, max_cpus = 16, min_pool = 4 }
+burst = { cpus = 4, max_cpus = 16, min_pool = 4, memory_max = "32G" }
 steady = { pool_cpus = 12, max_jobs = 4, pool_memory = "96G", memory_headroom = "8G", idle_release = "30m" }
 
 # While a process whose name starts with a `match` entry runs (case ignored), `headroom`
