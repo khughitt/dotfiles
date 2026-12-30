@@ -41,9 +41,10 @@ leases may hold 8 CPUs across two jobs. By night, from 23:00, the figures are
 off the ceiling while an audio application (`bitwig`, `reaper` or `ardour`)
 runs. The policy file carries the memory limits and a comment on every key.
 
-Titan limits each burst job to 32 GiB of memory, without swap, in both modes. A
-job that reaches the limit is killed whole and exits 137, with no message from
-`host-budget`. A job that needs more takes a lease with `--memory`. The limit is
+Titan limits each burst job to 32 GiB of memory, without swap, in both modes. At
+the limit the kernel first takes back the job's file cache. A job that still
+needs more is killed whole and exits 137, with no message from `host-budget`;
+it takes a lease with `--memory` instead. The limit is
 set at launch, so a change reaches only new jobs, and it covers `host-budget run`
 alone: managed sessions, and commands a session runs directly or with
 `run --no-scope`, have no memory limit. Europa sets none.
