@@ -93,6 +93,11 @@ dotfiles_dropbox_present() {
     [[ -d "${HOME}/.dropbox" ]]
 }
 
+# Print where a project's checkout belongs on this host. tasks names it even when the
+# project's records live on another host; one that is not there yet is still its place.
+# Only a project this host does not know falls back to the default under the scan root;
+# a failed lookup or any other answer is an error. bin/prism and bin/walictl carry the
+# same rules, because they run without this file.
 dotfiles_project_root() {
     local prefix="$1" repo_dir json_out root=""
     case "$prefix" in
@@ -111,34 +116,31 @@ dotfiles_project_root() {
             echo "dotfiles_project_root: python3 is required when tasks is installed" >&2
             return 1
         fi
-        # The registry is host-wide, but on a records client tasks refuses to run
-        # inside a project checkout, so ask from /.
-        if ! json_out="$(cd / && tasks projects --paths --json)"; then
-            echo "dotfiles_project_root: tasks projects --paths --json failed for prefix '${prefix}'" >&2
+        # The answer is host-wide, so ask from / rather than from the caller's checkout.
+        if ! json_out="$(cd / && tasks resolve "$prefix" --json)"; then
+            echo "dotfiles_project_root: tasks resolve failed for prefix '${prefix}'" >&2
             return 1
         fi
         if ! root="$(printf '%s' "$json_out" | python3 -c '
 import json, sys
 prefix = sys.argv[1]
 try:
-    payload = json.load(sys.stdin)
-except Exception as exc:
-    sys.stderr.write(f"dotfiles_project_root: invalid JSON from tasks projects --paths --json: {exc}\n")
-    sys.exit(2)
-if not isinstance(payload, dict) or not isinstance(payload.get("projects"), list):
-    sys.stderr.write("dotfiles_project_root: expected {\"projects\": [...]} from tasks projects --paths --json\n")
-    sys.exit(2)
-for row in payload["projects"]:
-    if not isinstance(row, dict):
-        sys.stderr.write("dotfiles_project_root: invalid project entry in tasks projects --paths --json\n")
-        sys.exit(2)
-    if row.get("prefix") == prefix:
-        root = row.get("root")
-        if not isinstance(root, str) or not root:
-            sys.stderr.write(f"dotfiles_project_root: invalid root for prefix {prefix!r}\n")
-            sys.exit(2)
-        print(root)
-        break
+    row, = json.load(sys.stdin)["results"]
+    if (row["input"], row["kind"]) != (prefix, "prefix"):
+        raise ValueError("the answer is for another input")
+    if "checkout" in row:
+        path = row["checkout"]
+    elif row.get("missing") is True:
+        path = row["root"]
+    elif row["status"] == "unregistered":
+        sys.exit(0)
+    else:
+        raise ValueError(row.get("entry_error") or "no checkout and no reason given")
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError(f"not an absolute path: {path!r}")
+except (KeyError, TypeError, ValueError) as error:
+    sys.exit(f"dotfiles_project_root: unusable answer from tasks resolve for prefix \x27{prefix}\x27: {error}")
+print(path)
 ' "$prefix")"; then
             return 1
         fi

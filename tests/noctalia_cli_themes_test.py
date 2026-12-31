@@ -147,6 +147,10 @@ def test_setup_keeps_yazi_generated_flavor_outside_repo(tmp_path: Path) -> None:
     (ops_dir / "bin").mkdir(parents=True)
     for name in ("gh", "ops-policy"):
         (ops_dir / "bin" / name).write_text("#!/bin/sh\n")
+    # tasks resolves a registered project only when its records config is readable.
+    for prefix, checkout in (("hostkit", hostkit_dir), ("ops", ops_dir)):
+        (checkout / "tasks").mkdir()
+        (checkout / "tasks/.config.toml").write_text(f'prefix = "{prefix}"\n')
     (config / "tasks").mkdir(parents=True)
     (config / "tasks/projects.toml").write_text(
         f'[projects]\nhostkit = "{hostkit_dir}"\nops = "{ops_dir}"\n'

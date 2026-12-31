@@ -3,7 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 if ! registry=$(tasks resolve atoms --json); then
-    echo "kernel-gate config: could not resolve atoms in the tasks registry" >&2
+    echo "kernel-gate config: tasks could not look up atoms" >&2
     exit 1
 fi
 
@@ -15,11 +15,15 @@ import sys
 
 try:
     result, = json.load(sys.stdin)["results"]
-    if result["status"] != "resolved" or result["prefix"] != "atoms":
-        raise ValueError("register the atoms checkout before rendering")
-    checkout = Path(result["root"])
+    if (result["input"], result["kind"]) != ("atoms", "prefix"):
+        raise ValueError("the answer is for another input")
+    # A project whose records live on another host is unregistered here and has a checkout.
+    if "checkout" not in result:
+        reason = result.get("entry_error") or "this host does not know the project"
+        raise ValueError(f"tasks names no checkout: {reason}")
+    checkout = Path(result["checkout"])
     if not checkout.is_absolute() or not checkout.is_dir():
-        raise ValueError("the registered atoms checkout must be an existing absolute path")
+        raise ValueError("the atoms checkout must be an existing absolute path")
     template = Path(sys.argv[1]).read_text()
     assignment = "\nATOMS_REPO=\n"
     if template.count(assignment) != 1:

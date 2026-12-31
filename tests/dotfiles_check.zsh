@@ -43,7 +43,7 @@ nvim_case() {
 
 # bin/prism and bin/walictl are wrappers rather than symlinks so the tree
 # carries no path to the target checkouts: registered project roots come from
-# `tasks projects --paths --json`, falling back to `${WORKTREE_SCAN_ROOT:-$HOME/d}`.
+# `tasks resolve`, falling back to `${WORKTREE_SCAN_ROOT:-$HOME/d}`.
 [[ ! -L "${repo_root}/bin/prism" ]] || fail "bin/prism must be a wrapper, not a symlink"
 prism_home=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-prism-home.XXXXXX")
 register_tmp_cleanup "$prism_home"
@@ -116,7 +116,7 @@ register_tmp_cleanup "$ext_cfg"
 stub_bin=$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-stub-tasks.XXXXXX")
 register_tmp_cleanup "$stub_bin"
 
-mkdir -p "${prism_home}/d/wali/bin" "${relocated}/prism/bin" "${relocated}/wali/bin" "${relocated}/alert"
+mkdir -p "${prism_home}/d/wali/bin" "${relocated}/prism/bin" "${relocated}/wali/bin"
 print -r -- '#!/usr/bin/env bash
 printf "fallback-wali:%s\n" "$*"' > "${prism_home}/d/wali/bin/walictl"
 chmod +x "${prism_home}/d/wali/bin/walictl"
@@ -152,10 +152,11 @@ pressure_root=$(run_isolated "$no_tasks_path" "${prism_home}/.config" bash -c 's
 [[ "$pressure_root" == "${prism_home}/d/noctalia-resource-alert" ]] || \
   fail "dotfiles_project_root did not fall back when tasks is absent: $pressure_root"
 
-# Resolution via `tasks projects --paths --json` with external XDG_CONFIG_HOME
+# Resolution via `tasks resolve` with external XDG_CONFIG_HOME. The modes are the answers
+# a caller has to tell apart; every row that is not a plain checkout carries a decoy.
 cat > "${stub_bin}/tasks" <<EOF
 #!/usr/bin/env bash
-if [[ "\$1 \$2 \$3" != "projects --paths --json" ]]; then
+if [[ \$# -ne 3 || "\$1" != resolve || "\$3" != --json ]]; then
   echo "unexpected tasks args: \$*" >&2
   exit 1
 fi
@@ -163,68 +164,88 @@ if [[ "\${XDG_CONFIG_HOME:-}" != "${ext_cfg}" ]]; then
   echo "expected XDG_CONFIG_HOME=${ext_cfg}, got \${XDG_CONFIG_HOME:-}" >&2
   exit 1
 fi
+path="${relocated}/\$2"
+row() { printf '{"results":[{"input":"%s","kind":"prefix",%s}],"warnings":[]}\n' "\$prefix" "\$1"; }
+prefix="\$2"
 case "\${TASKS_STUB_MODE:-registered}" in
-  registered)
-    printf '%s\n' '{"projects":[{"prefix":"prism","root":"${relocated}/prism"},{"prefix":"wali","root":"${relocated}/wali"},{"prefix":"pressure","root":"${relocated}/alert"}],"warnings":[]}'
-    ;;
-  empty)
-    printf '%s\n' '{"projects":[],"warnings":[]}'
-    ;;
+  registered) row '"status":"resolved","root":"/decoy","checkout":"'"\$path"'"' ;;
+  routed) row '"status":"unregistered","checkout":"'"\$path"'","routed":{"prefix":"'"\$2"'","records_host":"elsewhere"}' ;;
+  absent_records) row '"status":"resolved","root":"/decoy","checkout":"'"\$path"'","entry_error":"no records"' ;;
+  missing) row '"status":"resolved","root":"'"\$path"'","missing":true,"entry_error":"no such root"' ;;
+  unregistered) row '"status":"unregistered"' ;;
+  broken) row '"status":"resolved","root":"/decoy","entry_error":"left behind after a move"' ;;
+  unknown_status) row '"status":"surprising","root":"/decoy"' ;;
+  missing_without_root) row '"status":"unregistered","missing":true' ;;
+  relative_checkout) row '"status":"resolved","checkout":"decoy"' ;;
+  null_checkout) row '"status":"unregistered","checkout":null' ;;
+  other_input) prefix=other; row '"status":"resolved","checkout":"/decoy"' ;;
+  other_kind) printf '{"results":[{"input":"%s","kind":"path","status":"unregistered"}]}\n' "\$2" ;;
+  no_results) printf '%s\n' '{"results":[],"warnings":[]}' ;;
   nonzero)
+    row '"status":"unregistered"'
     echo "tasks registry failure" >&2
     exit 1
     ;;
-  bad_json)
-    printf '%s\n' '{not-json'
-    ;;
-  bare_list)
-    printf '%s\n' '[{"prefix":"prism","root":"${relocated}/prism"}]'
-    ;;
+  bad_json) printf '%s\n' '{not-json' ;;
+  bare_list) printf '%s\n' '[{"input":"prism","checkout":"/decoy"}]' ;;
+  *) echo "unknown stub mode" >&2; exit 1 ;;
 esac
 EOF
 chmod +x "${stub_bin}/tasks"
 
-prism_relocated=$(run_isolated "$stub_tasks_path" "$ext_cfg" "${repo_root}/bin/prism" apply "two words")
-[[ "$prism_relocated" == "relocated-prism:apply two words" ]] || \
-  fail "bin/prism did not resolve relocated checkout via tasks: $prism_relocated"
-wali_relocated=$(run_isolated "$stub_tasks_path" "$ext_cfg" "${repo_root}/bin/walictl" observe)
-[[ "$wali_relocated" == "relocated-wali:observe" ]] || \
-  fail "bin/walictl did not resolve relocated checkout via tasks: $wali_relocated"
-pressure_relocated=$(run_isolated "$stub_tasks_path" "$ext_cfg" bash -c 'source "$1/lib/dotfiles-setup-data.bash" && dotfiles_project_root pressure' bash "$repo_root")
-[[ "$pressure_relocated" == "${relocated}/alert" ]] || \
-  fail "dotfiles_project_root did not resolve relocated checkout via tasks: $pressure_relocated"
+lookup_root() {
+  run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE="$1" \
+    bash -c 'source "$1/lib/dotfiles-setup-data.bash" && dotfiles_project_root pressure' bash "$repo_root"
+}
+run_stubbed() {
+  local mode="$1"
+  shift
+  run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE="$mode" "$@"
+}
 
-# Fallback when valid `{"projects":[],"warnings":[]}` omits the queried prefix
-prism_empty=$(run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE=empty "${repo_root}/bin/prism" apply "two words")
-[[ "$prism_empty" == $'apply\ntwo words' ]] || \
-  fail "bin/prism did not fall back on empty projects list: $prism_empty"
-wali_empty=$(run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE=empty "${repo_root}/bin/walictl" observe)
-[[ "$wali_empty" == "fallback-wali:observe" ]] || \
-  fail "bin/walictl did not fall back on empty projects list: $wali_empty"
-pressure_empty=$(run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE=empty bash -c 'source "$1/lib/dotfiles-setup-data.bash" && dotfiles_project_root pressure' bash "$repo_root")
-[[ "$pressure_empty" == "${prism_home}/d/noctalia-resource-alert" ]] || \
-  fail "dotfiles_project_root did not fall back on empty projects list: $pressure_empty"
-
-# Strict failure without fallback when tasks fails or outputs malformed/non-dict JSON
-for mode in nonzero bad_json bare_list; do
-  if err_out=$(run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE="$mode" "${repo_root}/bin/prism" apply "two words" 2>&1); then
-    fail "bin/prism unexpectedly succeeded under TASKS_STUB_MODE=${mode}: $err_out"
-  fi
-  [[ -n "$err_out" && "$err_out" != *$'apply\ntwo words'* ]] || \
-    fail "bin/prism did not report error without fallback under ${mode}: $err_out"
-
-  if err_out=$(run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE="$mode" "${repo_root}/bin/walictl" observe 2>&1); then
-    fail "bin/walictl unexpectedly succeeded under TASKS_STUB_MODE=${mode}: $err_out"
-  fi
-  [[ -n "$err_out" && "$err_out" != *"fallback-wali"* ]] || \
-    fail "bin/walictl did not report error without fallback under ${mode}: $err_out"
-
-  if err_out=$(run_isolated "$stub_tasks_path" "$ext_cfg" env TASKS_STUB_MODE="$mode" bash -c 'source "$1/lib/dotfiles-setup-data.bash" && dotfiles_project_root pressure' bash "$repo_root" 2>&1); then
-    fail "dotfiles_project_root unexpectedly succeeded under TASKS_STUB_MODE=${mode}: $err_out"
-  fi
-  [[ -n "$err_out" && "$err_out" != *"${prism_home}/d"* ]] || \
-    fail "dotfiles_project_root did not report error without fallback under ${mode}: $err_out"
+for mode in registered routed absent_records missing; do
+  output=$(run_stubbed "$mode" "${repo_root}/bin/prism" apply "two words")
+  [[ "$output" == "relocated-prism:apply two words" ]] || \
+    fail "bin/prism did not use the checkout tasks named under ${mode}: $output"
+  output=$(run_stubbed "$mode" "${repo_root}/bin/walictl" observe)
+  [[ "$output" == "relocated-wali:observe" ]] || \
+    fail "bin/walictl did not use the checkout tasks named under ${mode}: $output"
+  output=$(lookup_root "$mode")
+  [[ "$output" == "${relocated}/pressure" ]] || \
+    fail "dotfiles_project_root did not use the checkout tasks named under ${mode}: $output"
 done
+
+# A project this host does not know keeps the default under the scan root
+output=$(run_stubbed unregistered "${repo_root}/bin/prism" apply "two words")
+[[ "$output" == $'apply\ntwo words' ]] || fail "bin/prism did not fall back when unregistered: $output"
+output=$(run_stubbed unregistered "${repo_root}/bin/walictl" observe)
+[[ "$output" == "fallback-wali:observe" ]] || fail "bin/walictl did not fall back when unregistered: $output"
+output=$(lookup_root unregistered)
+[[ "$output" == "${prism_home}/d/noctalia-resource-alert" ]] || \
+  fail "dotfiles_project_root did not fall back when unregistered: $output"
+
+# Every other answer stops with a message on stderr and never runs or prints a guess
+lookup_err="${prism_home}/lookup.err"
+for mode in broken unknown_status missing_without_root relative_checkout null_checkout other_input \
+  other_kind no_results nonzero bad_json bare_list; do
+  for caller in prism walictl dotfiles_project_root; do
+    if [[ "$caller" == dotfiles_project_root ]]; then
+      output=$(lookup_root "$mode" 2>"$lookup_err") && \
+        fail "${caller} unexpectedly succeeded under ${mode}: $output"
+    else
+      output=$(run_stubbed "$mode" "${repo_root}/bin/${caller}" probe 2>"$lookup_err") && \
+        fail "${caller} unexpectedly succeeded under ${mode}: $output"
+    fi
+    [[ -z "$output" ]] || fail "${caller} printed a result under ${mode}: $output"
+    rg -q "^${caller}: " "$lookup_err" || \
+      fail "${caller} did not report its error under ${mode}: $(<"$lookup_err")"
+    ! rg -q 'Traceback|unexpected tasks args|unknown stub mode' "$lookup_err" || \
+      fail "${caller} failed for the wrong reason under ${mode}: $(<"$lookup_err")"
+  done
+done
+lookup_root broken 2>"$lookup_err" || true
+rg -q 'left behind after a move' "$lookup_err" || \
+  fail "dotfiles_project_root dropped the reason tasks gave: $(<"$lookup_err")"
 
 # Per-file symlink root resolution in ~/bin
 mkdir -p "${prism_home}/bin"

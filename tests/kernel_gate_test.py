@@ -17,6 +17,7 @@ The script is driven for real against stub pacman/pacman-conf/uname/file
 binaries on PATH.
 """
 
+import json
 import shlex
 import subprocess
 from pathlib import Path
@@ -266,7 +267,10 @@ def test_nudge_stays_quiet_on_a_machine_without_the_gate(gate):
     assert gate.notifications() == ""
 
 
-@pytest.mark.parametrize("registry_state", ["resolved", "unregistered", "failed"])
+@pytest.mark.parametrize(
+    "registry_state",
+    ["resolved", "routed", "unregistered", "missing", "broken", "failed", "bad_json"],
+)
 def test_render_kernel_gate_config(tmp_path, registry_state):
     atoms = tmp_path / "moved atoms' checkout"
     atoms.mkdir()
@@ -275,13 +279,22 @@ def test_render_kernel_gate_config(tmp_path, registry_state):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     tasks = bindir / "tasks"
+    row = {"input": "atoms", "kind": "prefix", "prefix": "atoms"} | {
+        "resolved": {"status": "resolved", "root": "/decoy", "checkout": str(atoms)},
+        "routed": {"status": "unregistered", "checkout": str(atoms), "routed": {"prefix": "atoms"}},
+        "unregistered": {"status": "unregistered"},
+        "missing": {"status": "resolved", "root": "/decoy", "missing": True},
+        "broken": {"status": "resolved", "root": str(atoms), "entry_error": "left behind"},
+        "failed": {"status": "resolved", "checkout": str(atoms)},
+        "bad_json": {},
+    }[registry_state]
+    answer = "{not-json" if registry_state == "bad_json" else json.dumps({"results": [row]})
     tasks.write_text(
         "#!/usr/bin/env python3\n"
-        "import json, os, sys\n"
+        "import os, sys\n"
         "assert sys.argv[1:] == ['resolve', 'atoms', '--json']\n"
-        "print(json.dumps({'results': [{'prefix': 'atoms', "
-        "'status': os.environ['RESULT'], 'root': os.environ['ATOMS_FIXTURE']}]}))\n"
-        "if os.environ['FAIL_LOOKUP'] == '1': sys.exit(1)\n"
+        "print(os.environ['ANSWER'])\n"
+        "sys.exit(int(os.environ['LOOKUP_STATUS']))\n"
     )
     tasks.chmod(0o755)
     command = ROOT / "scripts" / "render-kernel-gate-config"
@@ -293,15 +306,15 @@ def test_render_kernel_gate_config(tmp_path, registry_state):
         env={
             "PATH": f"{bindir}:/usr/bin:/bin",
             "HOME": str(home),
-            "RESULT": "unregistered" if registry_state == "unregistered" else "resolved",
-            "FAIL_LOOKUP": "1" if registry_state == "failed" else "0",
-            "ATOMS_FIXTURE": str(atoms),
+            "ANSWER": answer,
+            "LOOKUP_STATUS": "1" if registry_state == "failed" else "0",
         },
     )
-    if registry_state != "resolved":
+    if registry_state not in ("resolved", "routed"):
         assert rendered.returncode != 0
         assert rendered.stdout == ""
         assert "atoms" in rendered.stderr
+        assert "Traceback" not in rendered.stderr
         return
 
     assert rendered.returncode == 0, rendered.stderr

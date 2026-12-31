@@ -203,7 +203,7 @@ check_records_pack() {
 check_kernel_gate_config() {
     local conf="${KERNEL_GATE_CONF:-/etc/kernel-gate.conf}"
     local helper="${KERNEL_GATE_HELPER:-/usr/local/bin/kernel-gate}"
-    local expected status=unregistered want have
+    local expected atoms=unknown want have
 
     if [[ ! -e "$helper" && ! -e "$conf" && ! -L "$conf" ]]; then
         pass "kernel-gate is not installed on this host"
@@ -214,15 +214,18 @@ check_kernel_gate_config() {
         return
     fi
 
-    # A records client's tasks refuses to run inside a project checkout, so ask from /.
+    # Only a host that does not know atoms installs the template as it is. A project whose
+    # records live on another host is unregistered here and still has a checkout.
     if command -v tasks >/dev/null 2>&1; then
-        if ! status="$(cd / && tasks resolve atoms --json |
-            python3 -c 'import json, sys; print(json.load(sys.stdin)["results"][0]["status"])')"; then
+        if ! atoms="$(cd / && tasks resolve atoms --json | python3 -c '
+import json, sys
+row, = json.load(sys.stdin)["results"]
+print("unknown" if row["status"] == "unregistered" and "checkout" not in row else "known")')"; then
             fail "kernel-gate config could not be rendered: tasks could not look up atoms"
             return
         fi
     fi
-    if [[ "$status" == unregistered ]]; then
+    if [[ "$atoms" == unknown ]]; then
         expected="$(<"${DOTS_HOME}/pacman/kernel-gate.conf")"
     elif ! expected="$(cd / && bash "${DOTS_HOME}/scripts/render-kernel-gate-config")"; then
         fail "kernel-gate config could not be rendered: scripts/render-kernel-gate-config failed"

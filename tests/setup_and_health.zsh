@@ -288,9 +288,6 @@ import tomllib
 resolving = len(sys.argv) == 4 and sys.argv[1] == "resolve" and sys.argv[3] == "--json"
 if resolving or sys.argv[1:] == ["projects", "--paths", "--json"]:
     mode = os.environ.get("TASKS_STUB_MODE", "")
-    if resolving and mode == "resolve_nonzero":
-        sys.stderr.write("tasks: simulated resolve error\n")
-        sys.exit(1)
     if resolving and mode == "resolve_notice":
         sys.stderr.write("tasks: simulated notice\n")
     if mode == "nonzero":
@@ -305,6 +302,7 @@ if resolving or sys.argv[1:] == ["projects", "--paths", "--json"]:
     xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.environ.get("HOME", ""), ".config")
     reg = pathlib.Path(xdg) / "tasks" / "projects.toml"
     projects = []
+    routed = {}
     if reg.is_file():
         data = tomllib.loads(reg.read_text())
         table = data.get("projects", data)
@@ -312,15 +310,26 @@ if resolving or sys.argv[1:] == ["projects", "--paths", "--json"]:
             for prefix, entry in table.items():
                 if isinstance(entry, str) and entry:
                     projects.append({"prefix": prefix, "root": entry})
+                elif isinstance(entry, dict) and "routed" in entry:
+                    routed[prefix] = entry["routed"]
                 elif isinstance(entry, dict):
                     root = entry.get("root") or entry.get("path")
                     if isinstance(root, str) and root:
                         projects.append({"prefix": prefix, "root": root})
     if resolving:
-        found = [p for p in projects if p["prefix"] == sys.argv[2]]
-        row = {"prefix": sys.argv[2], "status": "resolved" if found else "unregistered"}
+        prefix = sys.argv[2]
+        known = os.environ.get("TASKS_STUB_ONLY")
+        if known is not None and prefix not in known.split():
+            sys.stderr.write(f"tasks: simulated error for {prefix}\n")
+            sys.exit(1)
+        found = [p for p in projects if p["prefix"] == prefix]
+        row = {"input": prefix, "kind": "prefix", "prefix": prefix,
+               "status": "resolved" if found else "unregistered"}
         if found:
-            row["root"] = found[0]["root"]
+            row["root"] = row["checkout"] = found[0]["root"]
+        elif prefix in routed:
+            row["checkout"] = routed[prefix]
+            row["routed"] = {"prefix": prefix, "records_host": "elsewhere"}
         print(json.dumps({"results": [row], "warnings": []}))
         sys.exit(0)
     print(json.dumps({"projects": projects, "warnings": []}))
@@ -351,7 +360,7 @@ child_env() {
       NOCTALIA_TEST_THEME_MODE NOCTALIA_TEST_THEME_MODE_STATUS \
       NOCTALIA_TEST_TEMPLATES_APPLY_STATUS NOCTALIA_WALLPAPER_PATH \
       PRISM_DOCTOR_LOG PRISM_DOCTOR_STATUS PRISM_REQUIREMENTS_STATUS PRISM_TEST_HOSTNAME \
-      TASKS_STUB_MODE MINDFUL_OWNER_LOG MINDFUL_OWNER_STATUS; do
+      TASKS_STUB_MODE TASKS_STUB_ONLY MINDFUL_OWNER_LOG MINDFUL_OWNER_STATUS; do
     if (( ${+parameters[$name]} )); then
       reply+=("${name}=${(P)name}")
     fi
@@ -3323,8 +3332,27 @@ test_health_compares_kernel_gate_config_with_atoms() {
   expect_kernel_gate_line "$tmp" "[OK] kernel-gate config matches its source: ${conf}"
   TASKS_STUB_MODE=resolve_notice expect_kernel_gate_line "$tmp" \
     "[OK] kernel-gate config matches its source: ${conf}"
-  TASKS_STUB_MODE=resolve_nonzero expect_kernel_gate_line "$tmp" \
+  TASKS_STUB_ONLY="hostkit wali prism pressure fam" expect_kernel_gate_line "$tmp" \
     "[FAIL] kernel-gate config could not be rendered: "
+}
+
+# A records client's tasks calls atoms unregistered and still names its checkout.
+test_health_renders_kernel_gate_config_for_a_routed_atoms() {
+  local tmp conf atoms
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
+  prepare_health_fixture "$tmp"
+  conf="${tmp}/kernel-gate.conf"
+  atoms="${tmp}/home/d/atoms"
+  print -r -- "atoms = { routed = \"${atoms}\" }" >> "${tmp}/config/tasks/projects.toml"
+  mkdir -p "$atoms"
+
+  cp "${repo_root}/pacman/kernel-gate.conf" "$conf"
+  expect_kernel_gate_line "$tmp" \
+    "[FAIL] kernel-gate config differs from its source: ${conf} has 'ATOMS_REPO=', expected 'ATOMS_REPO=${atoms}'"
+  sed -i "s|^ATOMS_REPO=.*|ATOMS_REPO=${atoms}|" "$conf"
+  expect_kernel_gate_line "$tmp" "[OK] kernel-gate config matches its source: ${conf}"
 }
 
 test_health_checks_titans_own_manifest() {
@@ -3412,6 +3440,55 @@ test_a_host_manifest_leaves_the_legacy_directory_links_alone() {
       fail "the systemd phase migrated ~/.config/${name}"
   done
   [[ -f "${tmp}/legacy/yazi/theme.toml" ]] || fail "the systemd phase moved the legacy yazi theme"
+}
+
+# Each phase asks only for the checkouts it uses, so a project tasks cannot look up
+# stops the phases that need it and no other.
+test_setup_phases_look_up_only_their_own_checkouts() {
+  local tmp output spec phase_name prefixes prefix rest
+  # A host with a niri config, and a manifest of its own that links out of band.
+  local PRISM_TEST_HOSTNAME=titan
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home/.dropbox" "${tmp}/config" "${tmp}/data"
+  for spec in \
+    "preflight=prism wali ops hostkit fam band" \
+    "external-clones=prism" \
+    "shell=hostkit wali" \
+    "graphical-config=hostkit prism fam ohai" \
+    "common-config=hostkit" \
+    "hostkit-policy=" \
+    "systemd=hostkit fam" \
+    "kitty=" \
+    "lookout=look" \
+    "app-config=hostkit prism fam ohai" \
+    "noctalia-plugins=wali prism pressure fam" \
+    "mime=hostkit fam" \
+    "dropbox-ignore=" \
+    "tmux="
+  do
+    phase_name="${spec%%=*}" prefixes="${spec#*=}"
+    output=$(TASKS_STUB_ONLY="$prefixes" \
+      run_setup "$tmp" --dry-run --no-packages --only "$phase_name" 2>&1) || \
+      fail "${phase_name} looked up more than '${prefixes}': ${output}"
+    [[ "$output" == *"ok      ${phase_name}"* ]] || fail "${phase_name} did not run: ${output}"
+    for prefix in ${=prefixes}; do
+      rest="${(j: :)${(@)${=prefixes}:#$prefix}}"
+      output=$(TASKS_STUB_ONLY="$rest" \
+        run_setup "$tmp" --dry-run --no-packages --only "$phase_name" 2>&1) && \
+        fail "${phase_name} passed without its ${prefix} lookup: ${output}"
+      [[ "$output" == *"for prefix '${prefix}'"* && "$output" == *"FAILED  ${phase_name}"* ]] || \
+        fail "${phase_name} did not name the ${prefix} lookup: ${output}"
+    done
+  done
+
+  # Without a desktop or external clones there is less to look up.
+  for spec in "graphical-config=" "noctalia-plugins=" "app-config=hostkit" "external-clones="; do
+    phase_name="${spec%%=*}" prefixes="${spec#*=}"
+    output=$(TASKS_STUB_ONLY="$prefixes" \
+      run_setup "$tmp" --dry-run --link-only --headless --only "$phase_name" 2>&1) || \
+      fail "headless ${phase_name} looked up more than '${prefixes}': ${output}"
+  done
 }
 
 # Everything a setup run left in the test's home, config, cache and data trees,
@@ -4022,7 +4099,7 @@ PYTHON
   [[ "$output" == "${tmp}/scan-fallback/prism" ]] || \
     fail "expected fallback path ${tmp}/scan-fallback/prism when tasks is absent, got: ${output}"
 
-  # 4. Verify failure without silent fallback when tasks projects --paths --json fails or emits invalid/non-object JSON
+  # 4. Verify failure without silent fallback when the lookup fails or emits invalid/non-object JSON
   local mode
   for mode in nonzero bad_json bare_list; do
     set +e
@@ -4069,8 +4146,8 @@ test_registry_lookups_ignore_the_current_checkout() {
 case "\$PWD" in
   "${checkout}"*) echo '{"error":{"kind":"records_on_titan"}}' >&2; exit 1 ;;
 esac
-[ "\$*" = "projects --paths --json" ] || exit 9
-printf '%s\\n' '{"projects":[{"prefix":"prism","root":"${tmp}/prism"},{"prefix":"wali","root":"${tmp}/wali"}]}'
+[ "\$1 \$3" = "resolve --json" ] || exit 9
+printf '{"results":[{"input":"%s","kind":"prefix","status":"resolved","checkout":"${tmp}/%s"}]}\\n' "\$2" "\$2"
 EOF
   for launcher in prism/bin/prism wali/bin/walictl; do
     printf '#!/bin/sh\nprintf "%%s in %%s\\n" "$1" "$PWD"\n' > "${tmp}/${launcher}"

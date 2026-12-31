@@ -8,21 +8,9 @@ set -euo pipefail
 DOTS_HOME="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
 # shellcheck source=lib/dotfiles-setup-data.bash
 source "${DOTS_HOME}/lib/dotfiles-setup-data.bash"
-# The prism checkout, reached the same way bin/prism reaches it: resolved via
-# the tasks project registry (`dotfiles_project_root`), falling back to `~/d`.
-PRISM_ROOT="$(dotfiles_project_root prism)"
-# The wali checkout, reached the same way: bin/walictl execs into it and the
-# systemd and Noctalia-plugin phases link out of it.
-WALI_ROOT="$(dotfiles_project_root wali)"
-RESOURCE_ALERT_ROOT="$(dotfiles_project_root pressure)"
-# The ops checkout, reached the same way: the obs-index, git-index-retention and
-# git-index-health systemd user units link out of it.
-OPS_ROOT="$(dotfiles_project_root ops)"
-LOOKOUT_ROOT="$(dotfiles_project_root look)"
-# The hostkit checkout, reached the same way: hostkit-links converges manifests and units.
-HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
-FAMILIAR_ROOT="$(dotfiles_project_root fam)"
-OHAI_ROOT="$(dotfiles_project_root ohai)"
+# Sibling checkouts are looked up by the phases that use them, each at its start and
+# before it changes anything: a project that cannot be looked up then stops those
+# phases and no others. Phases run in subshells, so none sees another's lookups.
 
 # Parse command line arguments
 HEADLESS=false
@@ -578,6 +566,11 @@ function preflight_check() {
 
 function setup_preflight() {
     phase "Preflight"
+    PRISM_ROOT="$(dotfiles_project_root prism)"
+    WALI_ROOT="$(dotfiles_project_root wali)"
+    OPS_ROOT="$(dotfiles_project_root ops)"
+    HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
+    FAMILIAR_ROOT="$(dotfiles_project_root fam)"
     local missing=0
     local tasks_registry="${XDG_CONFIG_HOME}/tasks/projects.toml"
     local prism_root="${PRISM_ROOT}"
@@ -664,10 +657,10 @@ function setup_preflight() {
         fi
     fi
 
-    # Checkout paths resolve through the tasks registry, then fall back under
+    # Checkout paths come from tasks resolve, then fall back under
     # WORKTREE_SCAN_ROOT; say which root was used so a different host layout
     # is one setting away rather than a hunt through the script.
-    echo "  sibling checkouts resolve via the tasks registry, else under ${WORKTREE_SCAN_ROOT:-${HOME}/d} (WORKTREE_SCAN_ROOT)"
+    echo "  sibling checkouts resolve via tasks, else under ${WORKTREE_SCAN_ROOT:-${HOME}/d} (WORKTREE_SCAN_ROOT)"
 
     if [[ "$missing" -gt 0 ]]; then
         # A finding is a report, not a gate: the phase that actually needs the
@@ -686,6 +679,7 @@ function setup_external_clones() {
         echo "Skipping external clone setup..."
         return
     fi
+    PRISM_ROOT="$(dotfiles_project_root prism)"
 
     ensure_dir "$HOME/.cache/zinit/completions"
 
@@ -721,6 +715,8 @@ function apply_graphical_manifest() {
 
 function setup_shell_links() {
     phase "Shell links"
+    HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
+    WALI_ROOT="$(dotfiles_project_root wali)"
     if [[ -n "${CATS_ROOT:-}" &&
         ( "$CATS_ROOT" != /* || ! -f "$CATS_ROOT/.venv/bin/cats" ||
             ! -x "$CATS_ROOT/.venv/bin/cats" ) ]]; then
@@ -802,6 +798,10 @@ function setup_graphical_config_links() {
     [[ "$HEADLESS" == "false" ]] || return 0
 
     phase "Graphical config links"
+    HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
+    PRISM_ROOT="$(dotfiles_project_root prism)"
+    FAMILIAR_ROOT="$(dotfiles_project_root fam)"
+    OHAI_ROOT="$(dotfiles_project_root ohai)"
     local wali_config
     local prism_generated="${XDG_STATE_HOME:-${HOME}/.local/state}/prism/generated"
     local niri_generated="${prism_generated}/prism.kdl"
@@ -869,6 +869,7 @@ function setup_graphical_config_links() {
 
 function setup_common_config_links() {
     phase "Common config links"
+    HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
     local fzf_theme
     apply_manifest "${DOTS_HOME}/install.toml"
 
@@ -903,6 +904,8 @@ function setup_systemd_user_units() {
     [[ "$MACOS" != "true" ]] || return 0
 
     phase "Systemd user units"
+    HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
+    FAMILIAR_ROOT="$(dotfiles_project_root fam)"
     local host_manifest
     host_manifest="${DOTS_HOME}/hosts/$(hostname)/install.toml"
     apply_manifest "${DOTS_HOME}/install-linux.toml"
@@ -942,6 +945,7 @@ function setup_kitty_overrides() {
 
 function setup_lookout() {
     phase "Lookout"
+    LOOKOUT_ROOT="$(dotfiles_project_root look)"
     if [[ ! -x "${LOOKOUT_ROOT}/bin/lookout" ]]; then
         echo "Lookout checkout missing; clone it into ${LOOKOUT_ROOT}, then rerun setup.sh --only lookout"
         return 1
@@ -958,8 +962,12 @@ function setup_lookout() {
 
 function setup_application_config_links() {
     phase "Application config links"
+    HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
 
     if [[ "$HEADLESS" == "false" ]]; then
+        PRISM_ROOT="$(dotfiles_project_root prism)"
+        FAMILIAR_ROOT="$(dotfiles_project_root fam)"
+        OHAI_ROOT="$(dotfiles_project_root ohai)"
         apply_graphical_manifest
     fi
     apply_manifest "${DOTS_HOME}/install.toml"
@@ -970,6 +978,10 @@ function setup_noctalia_plugins() {
     [[ "$HEADLESS" == "false" ]] || return 0
 
     phase "Noctalia local plugins"
+    WALI_ROOT="$(dotfiles_project_root wali)"
+    PRISM_ROOT="$(dotfiles_project_root prism)"
+    RESOURCE_ALERT_ROOT="$(dotfiles_project_root pressure)"
+    FAMILIAR_ROOT="$(dotfiles_project_root fam)"
     local plugin_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/noctalia/plugins"
 
     ensure_dir "$plugin_dir"
@@ -999,6 +1011,8 @@ function setup_mime_links() {
     [[ "$MACOS" != "true" ]] || return 0
 
     phase "MIME links"
+    HOSTKIT_ROOT="$(dotfiles_project_root hostkit)"
+    FAMILIAR_ROOT="$(dotfiles_project_root fam)"
     apply_manifest "${DOTS_HOME}/install-linux.toml"
     link_familiar_checkout
     if [[ "$LINK_ONLY" != "true" ]] && command -v update-mime-database >/dev/null; then
