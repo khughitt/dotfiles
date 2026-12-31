@@ -265,7 +265,7 @@ done
 ```
 
 The local gate deliberately pins linux and linux-headers as a pair. From the
-owner's account, render the config using the registered Atoms checkout. Both the
+owner's account, render the config using the Atoms checkout `tasks resolve` names. Both the
 root hook and the user timer read the resulting absolute path. Inspect the
 rendered file before installing the root-owned copies.
 

@@ -15,9 +15,12 @@ Ordinary setup reports preflight findings and continues through selected phases;
 read its final failure summary rather than treating a partial setup as complete.
 
 Shared commands come from ops, hostkit and tasks. Register the projects on
-each host so setup can find them independently of checkout layout. A project
-missing from the registry falls back to `$WORKTREE_SCAN_ROOT/<name>`, which
-defaults to `~/d`; set it on a host with a different layout. Manifest phases need
+each host so setup can find them independently of checkout layout. Setup, health
+and the `prism` and `walictl` launchers ask `tasks resolve`, which also knows the
+checkout of a project whose records live on another host. A project this host does
+not know falls back to `$WORKTREE_SCAN_ROOT/<name>`, which defaults to `~/d`; set
+it on a host with a different layout. A failed lookup is an error: it stops the
+setup phases that use that checkout and no others. Manifest phases need
 hostkit's checkout and `python3` 3.11 or newer for `tomllib`.
 
 Dropbox ignore marks need `attr`. On a host without `~/.dropbox` the

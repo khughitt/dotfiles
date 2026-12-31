@@ -2,9 +2,10 @@
 set -euo pipefail
 # A wrapper rather than a symlink, like bin/prism: a relative link assumes
 # dotfiles and wali are siblings, which a worktree checkout breaks, and an
-# absolute link writes this machine's layout into git. Resolve the registered
-# wali checkout via `tasks projects --paths --json` when available, falling
-# back to `${WORKTREE_SCAN_ROOT:-$HOME/d}/wali` when unregistered.
+# absolute link writes this machine's layout into git. Ask `tasks resolve`
+# for the wali checkout when tasks is installed, falling back to
+# `${WORKTREE_SCAN_ROOT:-$HOME/d}/wali` when this host does not know the project.
+# The rules are those of dotfiles_project_root in lib/dotfiles-setup-data.bash.
 
 root=""
 if command -v tasks >/dev/null 2>&1; then
@@ -12,34 +13,32 @@ if command -v tasks >/dev/null 2>&1; then
         echo "walictl: python3 is required when tasks is installed" >&2
         exit 1
     fi
-    # The registry is host-wide, but on a records client tasks refuses to run inside
-    # a project checkout, so ask from /.
-    if ! json_out="$(cd / && tasks projects --paths --json)"; then
-        echo "walictl: tasks projects --paths --json failed" >&2
+    # The answer is host-wide, so ask from / rather than from the caller's checkout.
+    if ! json_out="$(cd / && tasks resolve wali --json)"; then
+        echo "walictl: tasks resolve failed for prefix 'wali'" >&2
         exit 1
     fi
     if ! root="$(printf '%s' "$json_out" | python3 -c '
 import json, sys
+prefix = sys.argv[1]
 try:
-    payload = json.load(sys.stdin)
-except Exception as exc:
-    sys.stderr.write(f"walictl: invalid JSON from tasks projects --paths --json: {exc}\n")
-    sys.exit(2)
-if not isinstance(payload, dict) or not isinstance(payload.get("projects"), list):
-    sys.stderr.write("walictl: expected {\"projects\": [...]} from tasks projects --paths --json\n")
-    sys.exit(2)
-for row in payload["projects"]:
-    if not isinstance(row, dict):
-        sys.stderr.write("walictl: invalid project entry in tasks projects --paths --json\n")
-        sys.exit(2)
-    if row.get("prefix") == "wali":
-        root = row.get("root")
-        if not isinstance(root, str) or not root:
-            sys.stderr.write("walictl: invalid root for prefix \x27wali\x27\n")
-            sys.exit(2)
-        print(root)
-        break
-')"; then
+    row, = json.load(sys.stdin)["results"]
+    if (row["input"], row["kind"]) != (prefix, "prefix"):
+        raise ValueError("the answer is for another input")
+    if "checkout" in row:
+        path = row["checkout"]
+    elif row.get("missing") is True:
+        path = row["root"]
+    elif row["status"] == "unregistered":
+        sys.exit(0)
+    else:
+        raise ValueError(row.get("entry_error") or "no checkout and no reason given")
+    if not isinstance(path, str) or not path.startswith("/"):
+        raise ValueError(f"not an absolute path: {path!r}")
+except (KeyError, TypeError, ValueError) as error:
+    sys.exit(f"walictl: unusable answer from tasks resolve for prefix \x27{prefix}\x27: {error}")
+print(path)
+' wali)"; then
         exit 1
     fi
 fi
