@@ -33,6 +33,38 @@ source = "etc/systemd/system/audio-latency.timer"
 installed = "/etc/systemd/system/audio-latency.timer"
 
 [[file]]
+source = "etc/systemd/system/shadow.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/shadow.timer.d/50-titan.conf"
+
+[[file]]
+source = "etc/systemd/system/logrotate.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/logrotate.timer.d/50-titan.conf"
+
+[[file]]
+source = "etc/systemd/system/man-db.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/man-db.timer.d/50-titan.conf"
+
+[[file]]
+source = "etc/systemd/system/systemd-tmpfiles-clean.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/systemd-tmpfiles-clean.timer.d/50-titan.conf"
+
+[[file]]
+source = "etc/systemd/system/plocate-updatedb.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/plocate-updatedb.timer.d/50-titan.conf"
+
+[[file]]
+source = "etc/systemd/system/paccache.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/paccache.timer.d/50-titan.conf"
+
+[[file]]
+source = "etc/systemd/system/archlinux-keyring-wkd-sync.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/archlinux-keyring-wkd-sync.timer.d/50-titan.conf"
+
+[[file]]
+source = "etc/systemd/system/fstrim.timer.d/50-titan.conf"
+installed = "/etc/systemd/system/fstrim.timer.d/50-titan.conf"
+
+[[file]]
 source = "etc/docker/daemon.json"
 installed = "/etc/docker/daemon.json"
 
@@ -63,6 +95,42 @@ installed = "~/.config/systemd/user/atoms-recertify.service"
 [[file]]
 source = "systemd/user/atoms-recertify.timer"
 installed = "~/.config/systemd/user/atoms-recertify.timer"
+
+[[file]]
+source = "systemd/user/wali-phone-sync.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/wali-phone-sync.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/mindful-backup.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/mindful-backup.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/obs-spend-baseline.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/obs-spend-baseline.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/overlay-pack.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/overlay-pack.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/overlay-backup.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/overlay-backup.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/session-archive-capture.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/session-archive-capture.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/session-archive-replicate.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/session-archive-replicate.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/records-backup.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/records-backup.timer.d/50-titan.conf"
+
+[[file]]
+source = "systemd/user/tool-cache-clean.timer.d/50-titan.conf"
+installed = "~/.config/systemd/user/tool-cache-clean.timer.d/50-titan.conf"
 
 [[file]]
 source = "bin/atoms-recertify"
