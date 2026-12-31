@@ -80,9 +80,9 @@ Setup creates `prism/<hostname>/` itself.
 `--only` accepts comma-separated phase names:
 
 ```text
-preflight external-clones shell graphical-config common-config hostkit-policy
-systemd kitty lookout app-config noctalia-plugins mime dropbox-ignore tmux
-packages
+preflight ssh-known-hosts external-clones shell graphical-config
+common-config hostkit-policy systemd kitty lookout app-config
+noctalia-plugins mime dropbox-ignore tmux packages
 ```
 
 Without `--only`, setup runs its normal sequence. Link declarations in
@@ -94,6 +94,18 @@ registry. Setup also uses registered roots for Prism's Noctalia input, Familiar'
 desktop and service launchers, Ohai's notification renderer, and Wali's Zsh
 helpers. Rerun the affected setup phases after updating the registry following a
 move.
+
+The ssh-known-hosts phase adds the keys of
+[ssh/github-known-hosts](../ssh/github-known-hosts) that `~/.ssh/known_hosts` lacks, so
+that a fresh host's unattended Git fetches over SSH work. It only appends. A github.com
+entry with any other key, or a revoked entry for a tracked one, fails the phase and the
+health check with its line number and fingerprint, and nothing is written. Decide from
+[GitHub's published fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
+which side is wrong. If the line is an old key, delete that line and rerun
+`./setup.sh --link-only --headless --only ssh-known-hosts`. If GitHub changed its keys,
+first put the new ones in the tracked file with the date you checked them against that
+page, and update the fingerprints in `tests/test_github_known_hosts.py`. The output of
+`ssh-keyscan` alone does not show that a key is GitHub's.
 
 The hostkit-policy phase links the `governor.toml` and the `budget.toml` of
 `hosts/<host>/`, each when that directory has it, into `~/.config/hostkit/`,

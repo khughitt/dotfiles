@@ -3423,6 +3423,46 @@ setup_run_writes() {
       -not -path 'config/tasks' -not -path 'config/tasks/*' | LC_ALL=C sort )
 }
 
+# A fresh host fetches from GitHub over SSH with nobody there to accept a host key.
+test_setup_adds_github_host_keys_and_health_checks_them() {
+  local tmp output known_hosts
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/cache" "${tmp}/data"
+  known_hosts="${tmp}/home/.ssh/known_hosts"
+
+  output=$(run_setup "$tmp" --dry-run --link-only --headless --only ssh-known-hosts 2>&1) || \
+    fail "ssh-known-hosts dry run failed: ${output}"
+  [[ "$output" == *"[DRY-RUN]"*"SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"* ]] || \
+    fail "the dry run did not name the keys it would add: ${output}"
+  [[ ! -e "${tmp}/home/.ssh" ]] || fail "the dry run created ~/.ssh"
+
+  output=$(run_setup "$tmp" --link-only --headless --only ssh-known-hosts 2>&1) || \
+    fail "ssh-known-hosts phase failed: ${output}"
+  [[ "$(setup_run_writes "$tmp")" == $'home/.ssh\nhome/.ssh/known_hosts' ]] || \
+    fail "ssh-known-hosts phase wrote more than known_hosts: $(setup_run_writes "$tmp")"
+  [[ "$(rg -c '^github\.com ' "$known_hosts")" == 3 ]] || fail "known_hosts lacks GitHub's keys"
+
+  prepare_health_fixture "$tmp"
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) || \
+    fail "health failed with GitHub's keys in place: ${output}"
+  [[ "$output" == *"[OK] GitHub SSH host keys"* ]] || fail "health did not check GitHub's keys: ${output}"
+
+  sed -i 1d "$known_hosts"
+  output=$(run_health "$tmp" --skip-systemd --skip-noctalia-ipc 2>&1) && \
+    fail "health passed with a GitHub key missing: ${output}"
+  [[ "$output" == *"[FAIL] GitHub SSH host keys: "*"missing"* ]] || \
+    fail "health did not name the missing key: ${output}"
+
+  # A key GitHub did not publish stops this phase and leaves the file as it was.
+  print -r -- "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH" > "$known_hosts"
+  output=$(run_setup "$tmp" --link-only --headless --only ssh-known-hosts,tmux 2>&1) && \
+    fail "setup accepted an unlisted github.com key: ${output}"
+  [[ "$output" == *"FAILED  ssh-known-hosts"* && "$output" == *"ok      tmux"* && "$output" == *"line 1"* ]] || \
+    fail "setup did not report the unlisted key: ${output}"
+  [[ "$(wc -l < "$known_hosts")" == 1 ]] || fail "setup changed known_hosts beside an unlisted key"
+}
+
 # A host activation runs this phase alone to link a new policy, so the phase makes
 # the policy links and nothing else: no manifest link, no fzf theme file, no
 # OpenCode migration.

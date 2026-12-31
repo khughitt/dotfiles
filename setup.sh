@@ -40,6 +40,7 @@ FAILED_PHASES=()
 
 VALID_PHASES=(
     preflight
+    ssh-known-hosts
     external-clones
     shell
     graphical-config
@@ -680,6 +681,14 @@ function setup_preflight() {
     return 0
 }
 
+# Without these a noninteractive Git fetch over SSH fails on a fresh host.
+function setup_ssh_known_hosts() {
+    phase "GitHub SSH host keys"
+    local mode=write
+    [[ "$DRY_RUN" != "true" ]] || mode=plan
+    python3 "${DOTS_HOME}/lib/github-known-hosts.py" "$mode" "$HOME" "$DOTS_HOME"
+}
+
 function setup_external_clones() {
     phase "External clone setup"
     if [[ "$SKIP_EXTERNAL_CLONES" == "true" ]]; then
@@ -1102,6 +1111,7 @@ echo "Setting up dotfiles..."
 ensure_dir "$XDG_CONFIG_HOME"
 
 run_phase preflight setup_preflight
+run_phase ssh-known-hosts setup_ssh_known_hosts
 run_phase external-clones setup_external_clones
 run_phase shell setup_shell_links
 run_phase graphical-config setup_graphical_config_links
