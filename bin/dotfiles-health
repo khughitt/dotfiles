@@ -474,6 +474,12 @@ if [[ "$(uname)" != "Darwin" ]]; then
     unset host_manifest
 fi
 
+if host_key_status=$(python3 "${DOTS_HOME}/lib/github-known-hosts.py" check "$HOME" "$DOTS_HOME" 2>&1); then
+    pass "GitHub SSH host keys"
+else
+    fail "GitHub SSH host keys: ${host_key_status}"
+fi
+
 if packing_status=$(python3 "${DOTS_HOME}/lib/git-packing-policy.py" check "$HOME" "$DOTS_HOME" 2>&1); then
     pass "Git packing policy"
 else
