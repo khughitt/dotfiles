@@ -66,6 +66,21 @@ install both units and enable the timer, which also applies the right settings a
 
 The hours are in both units: change them together, then reinstall.
 
+To move titan's nightly maintenance and backup timers out of overnight quiet hours
+(22:00–09:00) into a morning cluster starting at 09:00, install the system and user
+drop-ins and reload both managers:
+
+    for f in hosts/titan/etc/systemd/system/*.timer.d/50-titan.conf; do
+        sudo install -D -o root -g root -m 644 "$f" "/${f#hosts/titan/}"
+    done
+    sudo systemctl daemon-reload
+
+    for f in hosts/titan/systemd/user/*.timer.d/50-titan.conf; do
+        install -D -m 644 "$f" "$HOME/.config/${f#hosts/titan/}"
+    done
+    systemctl --user daemon-reload
+    just drift
+
 Reinsert a block between its markers by hand, then confirm it with `just drift`.
 
 ## Job governor units

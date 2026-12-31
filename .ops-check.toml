@@ -46,6 +46,7 @@ layout_allowed = [
   "tests/bar1_guard_test.py",
   "tests/test_audio_latency.py",
   "tests/test_disk_report.py",
+  "tests/test_titan_timer_schedules.py",
   "tests/test_tool_cache_clean_units.py",
   "tests/config_contracts.zsh",
   "tests/setup_and_health.zsh",

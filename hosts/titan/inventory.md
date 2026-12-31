@@ -33,14 +33,22 @@ validate kernel, boot, device or other classes.
 | /etc/sysctl.d/95-titan-tuning.conf | Dirty writeback thresholds |
 | /etc/sysctl.d/96-titan-inotify.conf | inotify watch limit |
 | /etc/systemd/coredump.conf.d/50-titan.conf | Core dump storage |
+| /etc/systemd/system/archlinux-keyring-wkd-sync.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
 | /etc/systemd/system/audio-latency.service | CPU frequency governor → Transparent hugepages |
 | /etc/systemd/system/audio-latency.timer | CPU frequency governor → Transparent hugepages |
+| /etc/systemd/system/fstrim.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
 | /etc/systemd/system/gpu-fan-curve.service | GPU fan curve service |
+| /etc/systemd/system/logrotate.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
+| /etc/systemd/system/man-db.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
 | /etc/systemd/system/multi-user.target.wants/docker.service | Docker data root and runtime |
 | /etc/systemd/system/multi-user.target.wants/gpu-fan-curve.service | GPU fan curve service |
+| /etc/systemd/system/paccache.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
+| /etc/systemd/system/plocate-updatedb.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
+| /etc/systemd/system/shadow.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
 | /etc/systemd/system/timers.target.wants/fstrim.timer | Periodic TRIM |
 | /etc/systemd/system/timers.target.wants/paccache.timer | Package cache cleanup timer |
 | /etc/systemd/system/systemd-coredump@.service.d/50-titan.conf | Core dump storage |
+| /etc/systemd/system/systemd-tmpfiles-clean.timer.d/50-titan.conf | System timer schedules (outside quiet hours) |
 | /etc/systemd/zram-generator.conf | Compressed swap (zram0) |
 | /etc/tmpfiles.d/ssd3-tmp.conf | TMPDIR ageing |
 | /etc/udev/rules.d/90-audio-usb-nosuspend.rules | USB audio autosuspend (PreSonus 194f:0109) |
@@ -54,8 +62,17 @@ validate kernel, boot, device or other classes.
 | ~/.config/systemd/user/default.target.wants/host-governor.service | Job governor and agent CPU ceilings |
 | ~/.config/systemd/user/host-governor.service | Job governor and agent CPU ceilings |
 | ~/.config/systemd/user/jobs.slice | Job governor and agent CPU ceilings |
+| ~/.config/systemd/user/mindful-backup.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
 | ~/.config/systemd/user/niri.service.d/stop-timeout.conf | niri stop timeout |
+| ~/.config/systemd/user/obs-spend-baseline.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
+| ~/.config/systemd/user/overlay-backup.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
+| ~/.config/systemd/user/overlay-pack.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
+| ~/.config/systemd/user/records-backup.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
+| ~/.config/systemd/user/session-archive-capture.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
+| ~/.config/systemd/user/session-archive-replicate.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
 | ~/.config/systemd/user/timers.target.wants/atoms-recertify.timer | atoms-recertify timer |
+| ~/.config/systemd/user/tool-cache-clean.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
+| ~/.config/systemd/user/wali-phone-sync.timer.d/50-titan.conf | User timer schedules (outside quiet hours) |
 | ~/.local/bin/atoms-recertify | atoms-recertify timer |
 | /proc/sys/kernel/sched_rt_runtime_us | Realtime scheduling budget |
 | /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor | CPU frequency governor |
@@ -393,7 +410,7 @@ validate kernel, boot, device or other classes.
 - **Effective value:** `fstrim.timer` `enabled`, `active`, `OnCalendar=weekly`
 - **Inspect:** `systemctl is-enabled fstrim.timer; systemctl is-active fstrim.timer; systemctl cat fstrim.timer | grep OnCalendar`
 - **Mechanism:** enablement — the `.wants` symlink pulls the packaged timer into `timers.target` at boot
-- **Winning source:** the symlink; the unit itself is `util-linux 2.42.3-1`'s, unmodified
+- **Winning source:** the symlink for enablement; schedule overridden by `/etc/systemd/system/fstrim.timer.d/50-titan.conf` (see System timer schedules (outside quiet hours)) once installed; the base unit itself is `util-linux 2.42.3-1`'s, unmodified
 - **Purpose:** weekly discard on the four SSDs (standalone README §A1)
 - **Confidence:** traced
 - **Package owner:** `util-linux 2.42.3-1` owns the unit; the symlink is unowned
@@ -413,7 +430,7 @@ validate kernel, boot, device or other classes.
 - **Effective value:** `paccache.timer` `enabled`, `active`, `OnCalendar=weekly`, running `/usr/bin/paccache -r`
 - **Inspect:** `systemctl is-enabled paccache.timer; systemctl is-active paccache.timer; systemctl cat paccache.service | grep ExecStart`
 - **Mechanism:** enablement — the `.wants` symlink pulls the packaged timer into `timers.target`
-- **Winning source:** the symlink; the unit is `pacman-contrib 1.13.1-1`'s, unmodified
+- **Winning source:** the symlink for enablement; schedule overridden by `/etc/systemd/system/paccache.timer.d/50-titan.conf` (see System timer schedules (outside quiet hours)) once installed; the base unit is `pacman-contrib 1.13.1-1`'s, unmodified
 - **Purpose:** keep the package cache to three versions per package (standalone README §B5). Side effect that matters to this inventory: it is why the `grub`, `sudo`, and `pam` archives were not in the cache when their vendor defaults were sought
 - **Confidence:** traced
 - **Package owner:** `pacman-contrib 1.13.1-1` owns the unit; the symlink is unowned
@@ -623,4 +640,44 @@ validate kernel, boot, device or other classes.
 - **Previous value:** no governor before 2026-12-15; `agents.slice` had a fixed quota of 2400% and `jobs.slice` did not exist
 - **Vendor default:** no such units; a user slice has no CPU ceiling
 - **Restore:** (1) `systemctl --user disable --now host-governor.service`, which also returns both slices to their unit files; (2) `systemctl --user show agents.slice jobs.slice -p CPUQuotaPerSecUSec` reads `16s` and `8s`; (3) only when agent sessions should have no ceiling at all, and with those sessions closed: in `~/.shell/local/titan.env.zsh` set `HOSTKIT_AGENT_SESSIONS=0` and open a new shell, because the agent launchers refuse to start when it is `1` and the slices have no quota (deleting the line is not enough: the login session passes the old `1` on to new shells); then remove the three unit files and run `systemctl --user daemon-reload`. `host-budget run` stops working once the slices are gone
+- **Validation:** not validated — procedure written, not run
+
+### System timer schedules (outside quiet hours)
+
+- **Scope:** system
+- **Observed:** 2026-12-31
+- **Installed path:** `/etc/systemd/system/{shadow,logrotate,man-db,systemd-tmpfiles-clean,plocate-updatedb,paccache,archlinux-keyring-wkd-sync,fstrim}.timer.d/50-titan.conf`
+- **Effective value:** daily timers clustered from 09:00 local time with `RandomizedDelaySec=0` and `AccuracySec=1min`: `shadow` 09:00, `logrotate` 09:01, `man-db` 09:02, `systemd-tmpfiles-clean` 09:04 (`Persistent=false`, boot and unit-active triggers cleared), `plocate-updatedb` 09:08; weekly Monday timers: `paccache` Mon 09:15, `archlinux-keyring-wkd-sync` Mon 09:16, `fstrim` Mon 10:15 (last on Monday, after daily user jobs). `audio-latency.timer` (16:00 and 22:00) stays untouched
+- **Inspect:** `systemctl list-timers --all --no-pager; systemctl cat shadow.timer logrotate.timer man-db.timer systemd-tmpfiles-clean.timer plocate-updatedb.timer paccache.timer archlinux-keyring-wkd-sync.timer fstrim.timer`
+- **Mechanism:** systemd unit drop-ins under `/etc/systemd/system/*.timer.d/50-titan.conf` reset the packaged trigger lists (`OnCalendar=`, and `OnBootSec=`/`OnUnitActiveSec=` on `systemd-tmpfiles-clean.timer`), set fixed calendar times, zero `RandomizedDelaySec=`, and clamp `AccuracySec=1min`
+- **Winning source:** each `50-titan.conf` drop-in overrides its packaged unit under `/usr/lib/systemd/system/`
+- **Purpose:** keep nightly system maintenance out of overnight quiet-job hours (22:00–09:00) and clear of the 16:00–22:00 audio window, without granting standing root timer-pause privileges; clearing `systemd-tmpfiles-clean.timer`'s 15-minute post-boot trigger prevents it from voiding post-reboot captures
+- **Confidence:** traced — all eight base units inspected on titan on 2026-12-31
+- **Package owner:** none (base units owned by `shadow 4.20.5.arch1-1`, `logrotate 3.22.0-1`, `man-db 2.13.3-1`, `systemd 263-1`, `plocate 1.1.25-1`, `pacman-contrib 1.13.1-1`, `archlinux-keyring 20261204-1`, `util-linux 2.42.4-1`)
+- **Tracked source:** `hosts/titan/etc/systemd/system/{shadow,logrotate,man-db,systemd-tmpfiles-clean,plocate-updatedb,paccache,archlinux-keyring-wkd-sync,fstrim}.timer.d/50-titan.conf`
+- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Persistence:** service-managed — applied on `sudo systemctl daemon-reload` and re-read at every boot
+- **Previous value:** no drop-ins; all eight timers ran on their vendor triggers (observed 2026-12-31 via `systemctl cat`)
+- **Vendor default:** `shadow` `OnCalendar=daily`, `AccuracySec=12h`, `Persistent=true`; `logrotate` `OnCalendar=daily`, `RandomizedDelaySec=1h`, `Persistent=true`; `man-db` `OnCalendar=daily`, `RandomizedDelaySec=12h`, `Persistent=true`; `systemd-tmpfiles-clean` `OnBootSec=15min`, `OnUnitActiveSec=1d`; `plocate-updatedb` `OnCalendar=daily`, `RandomizedDelaySec=1h`, `AccuracySec=6h`, `Persistent=true`; `paccache` `OnCalendar=weekly`, `AccuracySec=1h`, `Persistent=true`; `archlinux-keyring-wkd-sync` `OnCalendar=weekly`, `RandomizedDelaySec=1week`, `Persistent=true`; `fstrim` `OnCalendar=weekly`, `AccuracySec=1h`, `RandomizedDelaySec=100min`, `Persistent=true`
+- **Restore:** (1) `for u in shadow logrotate man-db systemd-tmpfiles-clean plocate-updatedb paccache archlinux-keyring-wkd-sync fstrim; do d="/etc/systemd/system/${u}.timer.d"; sudo rm -f "${d}/50-titan.conf"; [ ! -d "$d" ] || sudo rmdir --ignore-fail-on-non-empty "$d"; done`; (2) `sudo systemctl daemon-reload`; (3) readback: `systemctl list-timers --all --no-pager` shows vendor schedules and `systemctl show -p DropInPaths shadow.timer logrotate.timer man-db.timer systemd-tmpfiles-clean.timer plocate-updatedb.timer paccache.timer archlinux-keyring-wkd-sync.timer fstrim.timer` prints empty values; no reboot needed
+- **Validation:** not validated — procedure written, not run
+
+### User timer schedules (outside quiet hours)
+
+- **Scope:** user
+- **Observed:** 2026-12-31
+- **Installed path:** `~/.config/systemd/user/{wali-phone-sync,mindful-backup,obs-spend-baseline,overlay-pack,overlay-backup,session-archive-capture,session-archive-replicate,records-backup,tool-cache-clean}.timer.d/50-titan.conf`
+- **Effective value:** daily user backup and maintenance timers clustered after the system jobs with `RandomizedDelaySec=0`, `AccuracySec=1min`, and `Persistent=true`: `wali-phone-sync` 09:20, `mindful-backup` 09:21, `obs-spend-baseline` 09:22, `overlay-pack` 09:24, `overlay-backup` 09:25, `session-archive-capture` 09:28, `session-archive-replicate` 09:35 (7 min after capture), `records-backup` 09:40; weekly Sunday timer `tool-cache-clean` Sun 10:15 (last on Sunday, after `records-backup`). `band-upkeep` (08:00), `phone-photos-upload` (23:00), monthly/Monday-morning jobs, and hourly or faster timers stay untouched
+- **Inspect:** `systemctl --user list-timers --all --no-pager; systemctl --user cat wali-phone-sync.timer mindful-backup.timer obs-spend-baseline.timer overlay-pack.timer overlay-backup.timer session-archive-capture.timer session-archive-replicate.timer records-backup.timer tool-cache-clean.timer`
+- **Mechanism:** user-manager drop-ins under `~/.config/systemd/user/*.timer.d/50-titan.conf` reset `OnCalendar=`, set fixed calendar times, zero `RandomizedDelaySec=`, clamp `AccuracySec=1min`, and keep `Persistent=true` without modifying any project's default unit file
+- **Winning source:** each `50-titan.conf` drop-in overrides its unit file under `~/.config/systemd/user/`
+- **Purpose:** keep nightly user backup and maintenance timers out of overnight quiet-job hours (22:00–09:00) and clear of the 16:00–22:00 audio window, while keeping `session-archive-capture` ahead of `session-archive-replicate` and placing weekly `tool-cache-clean` last on Sunday; checked on 2026-12-31 that nothing (`band-upkeep` at 08:00, `obs-spend`, `session-archive-verify-replica`, or `dotfiles-health`) reads their outputs between their old times and 09:00
+- **Confidence:** traced — all nine user timers and their consumers inspected on titan on 2026-12-31
+- **Package owner:** none (units tracked in dotfiles, ops, hq, wali, or installed by Mindful)
+- **Tracked source:** `hosts/titan/systemd/user/{wali-phone-sync,mindful-backup,obs-spend-baseline,overlay-pack,overlay-backup,session-archive-capture,session-archive-replicate,records-backup,tool-cache-clean}.timer.d/50-titan.conf`
+- **Installed matches source:** n/a — not yet installed when this entry was written; check with `just drift`
+- **Persistence:** service-managed — applied on `systemctl --user daemon-reload` and re-read at every user-manager start
+- **Previous value:** no drop-ins; base unit schedules applied (`records-backup` 00:00, `wali-phone-sync` 00:00 with `AccuracySec=1h`, `overlay-backup` 00:30, `mindful-backup` 03:00, `session-archive-capture` 04:00, `overlay-pack` 04:20, `obs-spend-baseline` 04:30, `session-archive-replicate` 06:00, `tool-cache-clean` Sun 04:30; observed 2026-12-31)
+- **Vendor default:** each project's own unit schedule as listed in Previous value, with no drop-in
+- **Restore:** (1) `for u in wali-phone-sync mindful-backup obs-spend-baseline overlay-pack overlay-backup session-archive-capture session-archive-replicate records-backup tool-cache-clean; do d="$HOME/.config/systemd/user/${u}.timer.d"; rm -f "${d}/50-titan.conf"; [ ! -d "$d" ] || rmdir --ignore-fail-on-non-empty "$d"; done`; (2) `systemctl --user daemon-reload`; (3) readback: `systemctl --user list-timers --all --no-pager` shows base unit schedules and `systemctl --user show -p DropInPaths wali-phone-sync.timer mindful-backup.timer obs-spend-baseline.timer overlay-pack.timer overlay-backup.timer session-archive-capture.timer session-archive-replicate.timer records-backup.timer tool-cache-clean.timer` prints empty values; no reboot needed
 - **Validation:** not validated — procedure written, not run
