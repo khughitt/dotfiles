@@ -62,7 +62,7 @@ not a source tree):
 - No src/ package tree: `bin/` holds self-contained commands and `shell/` holds
   sourced shell configuration; neither is an importable package.
 - `lib/` keeps its name: it holds the data files that setup, health and hygiene source
-  and the Git packing policy they run, not a grab-bag module.
+  and the Git packing policy and GitHub host-key helpers they run, not a grab-bag module.
 - `tools/` remains the home of vendored ops copies, where ops's tooling writes them.
 - Machine layout is allowed in the configuration, installer, references and fixtures
   listed in `.ops-check.toml` `layout_allowed`: the dotfiles create that layout.

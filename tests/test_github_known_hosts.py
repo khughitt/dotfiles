@@ -159,6 +159,19 @@ def test_a_malformed_github_entry_stops_with_its_line(host):
     assert host.known_hosts.read_text() == 'github.com ssh-ed25519 not-a-key\n'
 
 
+@pytest.mark.parametrize('separator', ['\r', '\x0b', '\x0c', '\x1c', '\x85', '\u2028'])
+def test_a_line_break_character_in_a_comment_does_not_split_the_entry(host, separator):
+    host.ssh.mkdir(mode=0o700)
+    before = f'{tracked()[0]} a{separator}b\n'.encode()
+    host.known_hosts.write_bytes(before)
+    result = host.run('write')
+    assert result.returncode == 0, result.stderr
+    assert host.known_hosts.read_bytes() == before + ''.join(f'{line}\n' for line in tracked()[1:]).encode()
+    host.known_hosts.write_bytes(before + f'github.com {OTHER} a{separator}b\n'.encode())
+    result = host.run('check')
+    assert result.returncode == 1 and 'line 2 ' in result.stderr and OTHER_FINGERPRINT in result.stderr
+
+
 def test_plan_names_the_missing_keys_and_writes_nothing(host):
     before = host.snapshot()
     result = host.run('plan')

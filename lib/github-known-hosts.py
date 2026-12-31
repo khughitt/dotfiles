@@ -48,11 +48,12 @@ def github_entries(known_hosts: Path) -> list[tuple[int, str | None, Key]]:
         return []
     # An explicit path: OpenSSH takes ~ from the password database, not from HOME.
     result = subprocess.run(['ssh-keygen', '-F', 'github.com', '-f', str(known_hosts)],
-                            capture_output=True, text=True, errors='replace')
+                            capture_output=True)
     if result.returncode not in (0, 1):  # 1 is "no match"
-        raise ValueError(f'ssh-keygen could not read {known_hosts}: {result.stderr.strip()}')
+        raise ValueError(f'ssh-keygen could not read {known_hosts}: {result.stderr.decode(errors="replace").strip()}')
     entries = []
-    lines = iter(result.stdout.splitlines())
+    # Only a newline ends a line: a comment may hold a character splitlines would split at.
+    lines = iter(result.stdout.decode(errors='replace').removesuffix('\n').split('\n') if result.stdout else [])
     for header in lines:
         found = FOUND.fullmatch(header)
         if found is None:

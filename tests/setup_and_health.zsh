@@ -1618,7 +1618,7 @@ test_dotfiles_health_skips_noctalia_on_macos() {
   mkdir -p "${tmp}/home" "${tmp}/config" "${tmp}/data"
 
   run_setup "$tmp" --link-only --macos \
-    --only shell,common-config,app-config >/dev/null
+    --only ssh-known-hosts,shell,common-config,app-config >/dev/null
   printf '#!/usr/bin/env bash\nprintf "called\\n" >> "$NOCTALIA_LOG"\nexit 99\n' \
     > "${tmp}/bin/noctalia"
   printf '#!/usr/bin/env bash\nprintf "Darwin\\n"\n' > "${tmp}/bin/uname"
@@ -3968,7 +3968,7 @@ EOF
     PATH="${tmp}/bin:/usr/bin:/bin" \
     CATS_ROOT="${relocated_tmp}/cats checkout" \
     bash "$fixture/setup.sh" --link-only \
-    --only preflight,shell,common-config,hostkit-policy,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
+    --only preflight,ssh-known-hosts,shell,common-config,hostkit-policy,app-config,graphical-config,systemd,noctalia-plugins,dropbox-ignore 2>&1) || \
     fail "setup.sh failed with relocated checkouts: ${output}"
 
   [[ "$output" == *"relocated-prism:apply niri"* ]] || \
