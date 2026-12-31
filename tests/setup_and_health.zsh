@@ -285,8 +285,21 @@ import pathlib
 import sys
 import tomllib
 
-resolving = len(sys.argv) == 4 and sys.argv[1] == "resolve" and sys.argv[3] == "--json"
-if resolving or sys.argv[1:] == ["projects", "--paths", "--json"]:
+args = sys.argv[1:]
+prefixes = None
+if (
+    len(args) == 3
+    and args[0] == "resolve"
+    and args[2] == "--json"
+    and args[1] != "--"
+    and not args[1].startswith("-")
+):
+    prefixes = [args[1]]
+elif len(args) >= 4 and args[:3] == ["resolve", "--json", "--"]:
+    prefixes = args[3:]
+
+resolving = prefixes is not None
+if resolving or args == ["projects", "--paths", "--json"]:
     mode = os.environ.get("TASKS_STUB_MODE", "")
     if resolving and mode == "resolve_notice":
         sys.stderr.write("tasks: simulated notice\n")
@@ -317,24 +330,28 @@ if resolving or sys.argv[1:] == ["projects", "--paths", "--json"]:
                     if isinstance(root, str) and root:
                         projects.append({"prefix": prefix, "root": root})
     if resolving:
-        prefix = sys.argv[2]
         known = os.environ.get("TASKS_STUB_ONLY")
-        if known is not None and prefix not in known.split():
-            sys.stderr.write(f"tasks: simulated error for {prefix}\n")
-            sys.exit(1)
-        found = [p for p in projects if p["prefix"] == prefix]
-        row = {"input": prefix, "kind": "prefix", "prefix": prefix,
-               "status": "resolved" if found else "unregistered"}
-        if found:
-            row["root"] = row["checkout"] = found[0]["root"]
-        elif prefix in routed:
-            row["checkout"] = routed[prefix]
-            row["routed"] = {"prefix": prefix, "records_host": "elsewhere"}
-        print(json.dumps({"results": [row], "warnings": []}))
+        allowed = set(known.split()) if known is not None else None
+        results = []
+        for prefix in prefixes:
+            if allowed is not None and prefix not in allowed:
+                sys.stderr.write(f"tasks: simulated error for {prefix}\n")
+                sys.exit(1)
+            found = [p for p in projects if p["prefix"] == prefix]
+            row = {"input": prefix, "kind": "prefix", "prefix": prefix,
+                   "status": "resolved" if found else "unregistered"}
+            if found:
+                row["root"] = row["checkout"] = found[0]["root"]
+            elif prefix in routed:
+                row["checkout"] = routed[prefix]
+                row["routed"] = {"prefix": prefix, "records_host": "elsewhere"}
+            results.append(row)
+        print(json.dumps({"results": results, "warnings": []}))
         sys.exit(0)
     print(json.dumps({"projects": projects, "warnings": []}))
     sys.exit(0)
-sys.exit(0)
+sys.stderr.write(f"tasks stub: unexpected arguments: {args!r}\n")
+sys.exit(1)
 EOF
     chmod +x "${tmp}/bin/tasks"
   fi
@@ -4366,6 +4383,123 @@ EOF
     ! print -r -- "$output" | rg -q "Noctalia user template: ${retired}($|[[:space:]])" || \
       fail "dotfiles-health still checks retired Noctalia user template ${retired}: ${output}"
   done
+}
+
+test_tasks_stub_answers_single_and_multi_prefix_resolve_and_rejects_unknown_calls() {
+  local tmp stdout_file stderr_file rc
+  tmp=$(make_tmpdir)
+  register_tmp_cleanup "$tmp"
+  mkdir -p "${tmp}/home" "${tmp}/config/tasks" "${tmp}/bin"
+  install_test_stubs "$tmp"
+  cat > "${tmp}/config/tasks/projects.toml" <<EOF
+alpha = "${tmp}/alpha"
+beta = { routed = "${tmp}/beta" }
+EOF
+
+  stdout_file="${tmp}/stdout"
+  stderr_file="${tmp}/stderr"
+  run_tasks_stub() {
+    : > "$stdout_file"
+    : > "$stderr_file"
+    env -i HOME="${tmp}/home" XDG_CONFIG_HOME="${tmp}/config" PATH="/usr/bin:/bin" "$@" \
+      "${tmp}/bin/tasks" "${stub_args[@]}" >"$stdout_file" 2>"$stderr_file"
+  }
+  {
+    # 1. Single-prefix resolve form
+    local -a stub_args=(resolve alpha --json)
+    run_tasks_stub || fail "single-prefix resolve failed: $(<"$stderr_file")"
+    python3 - "$stdout_file" "${tmp}/alpha" <<'PY' || fail "single-prefix resolve output mismatch: $(<"$stdout_file")"
+import json, pathlib, sys
+data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert data == {
+    "results": [{
+        "input": "alpha", "kind": "prefix", "prefix": "alpha",
+        "status": "resolved", "root": sys.argv[2], "checkout": sys.argv[2],
+    }],
+    "warnings": [],
+}, data
+PY
+
+    # 2. Multi-prefix resolve form preserves order across unregistered, routed, resolved, and leading-dash inputs after --
+    stub_args=(resolve --json -- gamma beta alpha -dash)
+    run_tasks_stub || fail "multi-prefix resolve failed: $(<"$stderr_file")"
+    python3 - "$stdout_file" "${tmp}/alpha" "${tmp}/beta" <<'PY' || fail "multi-prefix resolve output mismatch: $(<"$stdout_file")"
+import json, pathlib, sys
+data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert data == {
+    "results": [
+        {"input": "gamma", "kind": "prefix", "prefix": "gamma", "status": "unregistered"},
+        {"input": "beta", "kind": "prefix", "prefix": "beta", "status": "unregistered",
+         "checkout": sys.argv[3], "routed": {"prefix": "beta", "records_host": "elsewhere"}},
+        {"input": "alpha", "kind": "prefix", "prefix": "alpha", "status": "resolved",
+         "root": sys.argv[2], "checkout": sys.argv[2]},
+        {"input": "-dash", "kind": "prefix", "prefix": "-dash", "status": "unregistered"},
+    ],
+    "warnings": [],
+}, data
+PY
+
+    # 3. TASKS_STUB_ONLY applies to multi-prefix resolve (allowed, non-first disallowed, empty allowlist)
+    stub_args=(resolve --json -- alpha beta)
+    run_tasks_stub TASKS_STUB_ONLY="alpha beta" || fail "multi-prefix resolve failed with matching TASKS_STUB_ONLY: $(<"$stderr_file")"
+    rc=0
+    run_tasks_stub TASKS_STUB_ONLY="alpha" || rc=$?
+    (( rc != 0 )) || fail "multi-prefix resolve succeeded despite disallowed non-first prefix"
+    [[ ! -s "$stdout_file" ]] || fail "disallowed multi-prefix resolve wrote stdout: $(<"$stdout_file")"
+    [[ "$(<"$stderr_file")" == *"beta"* ]] || fail "disallowed multi-prefix resolve stderr missed prefix: $(<"$stderr_file")"
+
+    stub_args=(resolve --json -- alpha)
+    rc=0
+    run_tasks_stub TASKS_STUB_ONLY="" || rc=$?
+    (( rc != 0 )) || fail "multi-prefix resolve succeeded with empty TASKS_STUB_ONLY"
+    [[ ! -s "$stdout_file" ]] || fail "empty TASKS_STUB_ONLY wrote stdout: $(<"$stdout_file")"
+    [[ "$(<"$stderr_file")" == *"alpha"* ]] || fail "empty TASKS_STUB_ONLY stderr missed prefix: $(<"$stderr_file")"
+
+    # 4. TASKS_STUB_MODE applies to multi-prefix resolve
+    stub_args=(resolve --json -- alpha beta)
+    run_tasks_stub TASKS_STUB_MODE=resolve_notice || fail "resolve_notice failed on multi-prefix: $(<"$stderr_file")"
+    [[ "$(<"$stderr_file")" == "tasks: simulated notice" ]] || fail "resolve_notice stderr unexpected: $(<"$stderr_file")"
+    python3 - "$stdout_file" <<'PY' || fail "resolve_notice stdout invalid: $(<"$stdout_file")"
+import json, pathlib, sys
+data = json.loads(pathlib.Path(sys.argv[1]).read_text())
+assert [r["input"] for r in data["results"]] == ["alpha", "beta"], data
+PY
+
+    rc=0
+    run_tasks_stub TASKS_STUB_MODE=nonzero || rc=$?
+    (( rc != 0 )) || fail "nonzero mode exited 0 on multi-prefix"
+    [[ ! -s "$stdout_file" && "$(<"$stderr_file")" == *"simulated registry error"* ]] || \
+      fail "nonzero mode output unexpected: out=$(<"$stdout_file") err=$(<"$stderr_file")"
+
+    run_tasks_stub TASKS_STUB_MODE=bad_json || fail "bad_json mode exited nonzero"
+    [[ "$(<"$stdout_file")" == "{invalid json" ]] || fail "bad_json output unexpected: $(<"$stdout_file")"
+
+    run_tasks_stub TASKS_STUB_MODE=bare_list || fail "bare_list mode exited nonzero"
+    [[ "$(<"$stdout_file")" == "[]" ]] || fail "bare_list output unexpected: $(<"$stdout_file")"
+
+    # 5. Unrecognized calls fail with a message instead of exiting 0 silently
+    local bad_case
+    for bad_case in \
+      "" \
+      "bogus" \
+      "resolve" \
+      "resolve --json" \
+      "resolve --json --" \
+      "resolve alpha" \
+      "resolve -- --json" \
+      "resolve --bad --json" \
+      "resolve --json alpha"
+    do
+      stub_args=(${=bad_case})
+      rc=0
+      run_tasks_stub || rc=$?
+      (( rc != 0 )) || fail "unrecognized tasks call '${bad_case}' exited 0 silently"
+      [[ ! -s "$stdout_file" ]] || fail "unrecognized tasks call '${bad_case}' wrote stdout: $(<"$stdout_file")"
+      [[ -s "$stderr_file" ]] || fail "unrecognized tasks call '${bad_case}' wrote no error message"
+    done
+  } always {
+    unfunction run_tasks_stub 2>/dev/null || true
+  }
 }
 
 run_suite_cases "${0:A}" "setup and health tests" "$@"
