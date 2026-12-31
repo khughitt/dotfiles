@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# tt version 17
+# tt version 18
 """Timing wrapper and its reports.
 
     tt <target> -- <command> [args...]
@@ -2204,12 +2204,14 @@ def _resolve_via_tasks(specs, env):
         if not isinstance(row, dict) or row.get("input") not in (None, prefix):
             raise SiblingError(f"cannot read tasks resolve entry for {prefix}")
         status = row.get("status")
-        if status != "resolved":
+        # A records client registers nothing itself; its route names the checkout.
+        routed = status == "unregistered" and row.get("routed") and row.get("checkout")
+        if row.get("missing") or not (status == "resolved" or routed):
             detail = row.get("detail")
             suffix = f" ({detail})" if detail else ""
             raise SiblingError(f"{prefix}: cannot resolve sibling ({status}{suffix})")
         entry = row.get("entry") if isinstance(row.get("entry"), dict) else {}
-        raw = entry.get("checkout") or row.get("root")
+        raw = row.get("checkout") or entry.get("checkout") or row.get("root")
         if not isinstance(raw, str) or not raw:
             raise SiblingError(f"{prefix}: tasks resolve returned no checkout path")
         target = pathlib.Path(raw)
