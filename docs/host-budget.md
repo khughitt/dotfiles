@@ -58,7 +58,7 @@ with the host's declared sources.
 ## Builds from a terminal
 
 A build typed in an ordinary terminal is outside the burst slice and its limits. On a
-host whose private `shell/local/<host>.env.zsh` sets `HOSTKIT_BUILD_CPUS`, without
+host whose private `shell/local/<host>.zsh` sets `HOSTKIT_BUILD_CPUS`, without
 exporting it, the interactive `just` command runs as
 `host-budget run --cpus "$HOSTKIT_BUILD_CPUS" -- just ...` when one of its arguments is
 `build`, `install` or `check-code`. `host-budget` lowers that count to the mode's
